@@ -6,6 +6,7 @@ import { playSound } from '@/lib/audio/sound';
 import {
   BOARD_COLORS,
   BOARD_WIDTHS,
+  GRID_STEP,
   createEmptyPage,
   drawBoardBackground,
   drawBoardElement,
@@ -63,6 +64,19 @@ const TOOLS: { id: BoardTool; icon: string; label: string; glassOnly?: boolean }
   { id: 'eraser', icon: '🧽', label: 'Ластик (удаляет элемент)' },
 ];
 
+const DRAW_BRUSHES: { id: BoardTool; icon: string; label: string }[] = [
+  { id: 'pen', icon: '✏️', label: 'Ручка' },
+  { id: 'highlighter', icon: '🖍️', label: 'Маркер' },
+  { id: 'laser', icon: '🔴', label: 'Лазер' },
+];
+
+const SHAPE_TOOLS: { id: BoardTool; icon: string; label: string }[] = [
+  { id: 'line', icon: '╱', label: 'Отрезок' },
+  { id: 'arrow', icon: '↗', label: 'Луч' },
+  { id: 'rect', icon: '▭', label: 'Прямоуг.' },
+  { id: 'circle', icon: '◯', label: 'Круг' },
+];
+
 export default function BoardDrawOverlay({
   onExitBoard,
   topic = null,
@@ -87,16 +101,17 @@ export default function BoardDrawOverlay({
   const [shadeOpen, setShadeOpen] = useState<boolean>(false);
   const [shadeTopPct, setShadeTopPct] = useState<number>(52);
   const [toolbarMinimized, setToolbarMinimized] = useState<boolean>(false);
+  const [mobilePanel, setMobilePanel] = useState<'none' | 'style' | 'tools'>('none');
 
   // Чертёжные инструменты
   const [showRuler, setShowRuler] = useState<boolean>(false);
   const [showProtractor, setShowProtractor] = useState<boolean>(false);
   const [showCompass, setShowCompass] = useState<boolean>(false);
   const [ruler, setRuler] = useState<RulerState>({
-    x: 120,
-    y: 180,
+    x: 64,
+    y: 160,
     angle: 0,
-    length: 392, // ровно 14 см по сетке 28px
+    length: 392, // 14 см по сетке 28px
   });
 
   const [savingToLesson, setSavingToLesson] = useState<boolean>(false);
@@ -135,7 +150,7 @@ export default function BoardDrawOverlay({
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(''), 3200);
+    toastTimerRef.current = setTimeout(() => setToast(''), 2800);
   }, []);
 
   const redrawMain = useCallback(() => {
@@ -190,12 +205,10 @@ export default function BoardDrawOverlay({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, rect.width, rect.height);
 
-    // 1. Предпросмотр рисуемой прямо сейчас фигуры или штриха
     if (activeDraftRef.current) {
       drawBoardElement(ctx, activeDraftRef.current);
     }
 
-    // 2. Исчезающий след лазерной указки
     const now = performance.now();
     const lifetimeMs = 1100;
     laserTrailRef.current = laserTrailRef.current.filter(
@@ -251,7 +264,6 @@ export default function BoardDrawOverlay({
     laserRafRef.current = requestAnimationFrame(step);
   }, [redrawLive]);
 
-  // Перерисовываем при изменении страниц, фона или размера контейнера
   useEffect(() => {
     redrawMain();
     redrawLive();
@@ -274,6 +286,36 @@ export default function BoardDrawOverlay({
     if (nextMode !== 'glass' && tool === 'cursor') {
       setTool('pen');
     }
+    const labelMap: Record<BoardViewMode, string> = {
+      glass: '🪟 Поверх урока',
+      split: '◧ Сплит-экран',
+      full: '🟩 Полная доска',
+    };
+    showToast(labelMap[nextMode]);
+  }
+
+  function cycleViewMode() {
+    const order: BoardViewMode[] = ['glass', 'split', 'full'];
+    const next = order[(order.indexOf(viewMode) + 1) % order.length];
+    switchViewMode(next);
+  }
+
+  function toggleRuler() {
+    playSound('click');
+    setShowRuler((prev) => {
+      const next = !prev;
+      if (next && containerRef.current) {
+        const rect = containerRef.current.getBoundingClientRect();
+        const maxCm = Math.max(6, Math.min(14, Math.floor((rect.width - 64) / GRID_STEP)));
+        setRuler({
+          x: Math.max(16, Math.round((rect.width - maxCm * GRID_STEP) / 2)),
+          y: Math.max(70, Math.round(rect.height * 0.35)),
+          angle: 0,
+          length: maxCm * GRID_STEP,
+        });
+      }
+      return next;
+    });
   }
 
   function setPageBg(nextBg: BoardBg) {
@@ -360,6 +402,7 @@ export default function BoardDrawOverlay({
     if (!currentPage || currentPage.elements.length === 0) return;
     playSound('click');
     updateCurrentPageElements(() => [], true);
+    setMobilePanel('none');
   }
 
   function handleDrawCompassCircle(center: Point, radius: number) {
@@ -380,7 +423,6 @@ export default function BoardDrawOverlay({
     );
   }
 
-  // Горячие клавиши Ctrl+Z / Ctrl+Y
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -412,6 +454,7 @@ export default function BoardDrawOverlay({
     (currentPage?.bg === 'grid' || currentPage?.bg === 'coords');
 
   function handlePointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
+    setMobilePanel('none');
     if (viewMode === 'glass' && tool === 'cursor') return;
     e.currentTarget.setPointerCapture(e.pointerId);
     pointerDownRef.current = true;
@@ -545,7 +588,6 @@ export default function BoardDrawOverlay({
     activeDraftRef.current = null;
     redrawLive();
 
-    // Игнорируем случайный нулевой клик для фигур
     if (
       'start' in draft &&
       Math.hypot(draft.end.x - draft.start.x, draft.end.y - draft.start.y) < 3
@@ -556,7 +598,6 @@ export default function BoardDrawOverlay({
     updateCurrentPageElements((els) => [...els, draft], true);
   }
 
-  // Экспорт текущего листа доски в PNG Blob
   async function renderCurrentPageBlob(): Promise<Blob | null> {
     const container = containerRef.current;
     const page = pagesRef.current[safePageIdxRef.current];
@@ -588,6 +629,7 @@ export default function BoardDrawOverlay({
 
   async function handleDownloadPng() {
     playSound('click');
+    setMobilePanel('none');
     const blob = await renderCurrentPageBlob();
     if (!blob) return;
     const url = URL.createObjectURL(blob);
@@ -602,6 +644,7 @@ export default function BoardDrawOverlay({
   async function handleSaveToLesson() {
     if (!isTeacher || !topic) return;
     setSavingToLesson(true);
+    setMobilePanel('none');
     try {
       const blob = await renderCurrentPageBlob();
       if (!blob) {
@@ -655,7 +698,6 @@ export default function BoardDrawOverlay({
     }
   }
 
-  // Перетаскивание шторки-занавеса
   function handleShadePointerDown(e: React.PointerEvent<HTMLDivElement>) {
     e.currentTarget.setPointerCapture(e.pointerId);
   }
@@ -670,20 +712,27 @@ export default function BoardDrawOverlay({
   }
 
   const isInteractiveCanvas = viewMode !== 'glass' || tool !== 'cursor';
+
+  // На телефоне режим «Сплит» делит экран пополам по вертикали (урок сверху, доска снизу), на ПК — слева/справа
   const containerClass =
     viewMode === 'glass'
       ? 'fixed top-16 inset-x-0 bottom-0 z-40'
       : viewMode === 'split'
-        ? 'fixed top-16 right-0 bottom-0 w-full md:w-1/2 z-40 border-l-2 border-slate-300 shadow-2xl'
+        ? 'fixed top-1/2 inset-x-0 bottom-0 md:top-16 md:left-auto md:right-0 md:w-1/2 z-40 border-t-2 md:border-t-0 md:border-l-2 border-slate-300 shadow-2xl'
         : 'fixed top-16 inset-x-0 bottom-0 z-40';
 
   const canUndo = (currentPage?.undoStack.length ?? 0) > 0;
   const canRedo = (currentPage?.redoStack.length ?? 0) > 0;
   const hasElements = (currentPage?.elements.length ?? 0) > 0;
+  const activeModeMeta = VIEW_MODES.find((m) => m.id === viewMode) || VIEW_MODES[0];
+  const activeDrawToolIcon =
+    TOOLS.find((t) => t.id === tool && t.id !== 'cursor' && t.id !== 'eraser')?.icon ||
+    '✏️';
+  const hasGeoActive = showRuler || showProtractor || showCompass || shadeOpen;
 
   return (
     <>
-      {/* Рабочая область холста (ниже шапки h-16, чтобы не перекрывать навигацию) */}
+      {/* Рабочая область холста */}
       <div
         ref={containerRef}
         className={`${containerClass} ${
@@ -712,7 +761,7 @@ export default function BoardDrawOverlay({
           }`}
         />
 
-        {/* Чертёжные инструменты: линейка, транспортир, циркуль */}
+        {/* Чертёжные инструменты */}
         <BoardGeoTools
           showRuler={showRuler}
           showProtractor={showProtractor}
@@ -725,10 +774,10 @@ export default function BoardDrawOverlay({
           onDrawCompassCircle={handleDrawCompassCircle}
         />
 
-        {/* Листы и фоны доски */}
+        {/* Листы и фоны доски (компактно со скроллом на узких экранах) */}
         {viewMode !== 'glass' && (
-          <div className="absolute top-3 left-3 z-20 flex flex-wrap items-center gap-1.5 pointer-events-auto">
-            <div className="flex items-center gap-1 px-2 py-1 rounded-xl bg-slate-900/85 text-white backdrop-blur text-[11px] font-bold shadow-md">
+          <div className="absolute top-2.5 left-2.5 right-2.5 z-20 flex items-center gap-1.5 overflow-x-auto pointer-events-auto no-scrollbar">
+            <div className="flex items-center gap-0.5 px-1.5 py-1 rounded-xl bg-slate-900/85 text-white backdrop-blur text-[11px] font-bold shadow-md shrink-0">
               {pages.map((p, idx) => (
                 <button
                   key={p.id}
@@ -737,13 +786,13 @@ export default function BoardDrawOverlay({
                     playSound('click');
                     setPageIdx(idx);
                   }}
-                  className={`px-2 py-1 rounded-lg transition ${
+                  className={`px-2 py-1 rounded-lg transition whitespace-nowrap ${
                     idx === safePageIdx
                       ? 'bg-indigo-500 text-white'
                       : 'text-slate-300 hover:bg-slate-800'
                   }`}
                 >
-                  Лист {idx + 1}
+                  {idx + 1}
                 </button>
               ))}
               {pages.length < 10 && (
@@ -768,21 +817,21 @@ export default function BoardDrawOverlay({
               )}
             </div>
 
-            <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-900/85 text-white backdrop-blur text-[11px] font-bold shadow-md">
+            <div className="flex items-center gap-0.5 p-1 rounded-xl bg-slate-900/85 text-white backdrop-blur text-[11px] font-bold shadow-md shrink-0">
               {BG_OPTIONS.map((b) => (
                 <button
                   key={b.id}
                   type="button"
                   onClick={() => setPageBg(b.id)}
                   title={b.label}
-                  className={`px-2 py-1 rounded-lg transition ${
+                  className={`px-2 py-1 rounded-lg transition whitespace-nowrap ${
                     currentPage?.bg === b.id
                       ? 'bg-amber-400 text-slate-950'
                       : 'text-slate-300 hover:bg-slate-800'
                   }`}
                 >
-                  <span className="mr-1">{b.icon}</span>
-                  <span className="hidden sm:inline">{b.label}</span>
+                  <span>{b.icon}</span>
+                  <span className="hidden sm:inline ml-1">{b.label}</span>
                 </button>
               ))}
             </div>
@@ -790,7 +839,7 @@ export default function BoardDrawOverlay({
         )}
 
         {toast && (
-          <div className="absolute top-3 right-3 z-30 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold shadow-lg animate-pop">
+          <div className="absolute top-3 right-3 z-30 px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold shadow-lg animate-pop">
             {toast}
           </div>
         )}
@@ -804,9 +853,9 @@ export default function BoardDrawOverlay({
             <div
               onPointerDown={handleShadePointerDown}
               onPointerMove={handleShadePointerMove}
-              className="h-10 cursor-ns-resize touch-none flex items-center justify-between px-4 bg-slate-800/90 text-amber-300 text-xs font-extrabold select-none"
+              className="h-10 cursor-ns-resize touch-none flex items-center justify-between px-3 sm:px-4 bg-slate-800/90 text-amber-300 text-xs font-extrabold select-none"
             >
-              <span>🪟 Шторка (потяни вверх или вниз, чтобы открыть шаг)</span>
+              <span className="truncate">🪟 Шторка (потяни вверх/вниз)</span>
               <button
                 type="button"
                 onClick={(e) => {
@@ -814,7 +863,7 @@ export default function BoardDrawOverlay({
                   playSound('click');
                   setShadeOpen(false);
                 }}
-                className="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-rose-600 text-white text-[11px]"
+                className="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-rose-600 text-white text-[11px] shrink-0"
               >
                 Убрать ✕
               </button>
@@ -826,8 +875,372 @@ export default function BoardDrawOverlay({
         )}
       </div>
 
-      {/* Плавающий пульт MathBoard внизу экрана */}
-      <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-[60] max-w-[97vw] print:hidden">
+      {/* ==========================================================
+          МОБИЛЬНЫЙ КОМПАКТНЫЙ ДОК (< 768px): 1 строка внизу экрана
+          ========================================================== */}
+      <div className="md:hidden fixed bottom-0 inset-x-0 z-[60] print:hidden select-none">
+        {/* Всплывающая карточка «Кисти, цвета, толщина» */}
+        {mobilePanel === 'style' && (
+          <div className="mx-2 mb-2 p-3 rounded-2xl bg-slate-900/95 text-white backdrop-blur-md border border-slate-700 shadow-2xl space-y-3 animate-pop">
+            <div className="grid grid-cols-3 gap-1.5">
+              {DRAW_BRUSHES.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => {
+                    playSound('click');
+                    setTool(b.id);
+                    setMobilePanel('none');
+                  }}
+                  className={`py-2 rounded-xl text-xs font-extrabold transition ${
+                    tool === b.id
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'bg-slate-800 text-slate-200'
+                  }`}
+                >
+                  {b.icon} {b.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-between gap-1.5">
+              {BOARD_COLORS.map((c) => (
+                <button
+                  key={c.value}
+                  type="button"
+                  title={c.label}
+                  onClick={() => {
+                    playSound('click');
+                    setColor(c.value);
+                    if (tool === 'cursor' || tool === 'eraser' || tool === 'laser') {
+                      setTool('pen');
+                    }
+                    setMobilePanel('none');
+                  }}
+                  className={`w-8 h-8 rounded-full border-2 transition ${
+                    color === c.value ? 'border-amber-400 scale-110' : 'border-slate-500'
+                  }`}
+                  style={{ backgroundColor: c.value }}
+                />
+              ))}
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5">
+              {BOARD_WIDTHS.map((w) => (
+                <button
+                  key={w.value}
+                  type="button"
+                  onClick={() => {
+                    playSound('click');
+                    setWidth(w.value);
+                  }}
+                  className={`py-1.5 rounded-xl text-xs font-extrabold transition ${
+                    width === w.value
+                      ? 'bg-indigo-500 text-white'
+                      : 'bg-slate-800 text-slate-300'
+                  }`}
+                >
+                  Толщина {w.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Всплывающая карточка «Фигуры, геометрия, сохранение» */}
+        {mobilePanel === 'tools' && (
+          <div className="mx-2 mb-2 p-3 rounded-2xl bg-slate-900/95 text-white backdrop-blur-md border border-slate-700 shadow-2xl space-y-2.5 animate-pop">
+            {/* Режимы экрана */}
+            <div className="grid grid-cols-3 gap-1.5">
+              {VIEW_MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    switchViewMode(m.id);
+                    setMobilePanel('none');
+                  }}
+                  className={`py-2 rounded-xl text-xs font-extrabold transition ${
+                    viewMode === m.id
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'bg-slate-800 text-slate-200'
+                  }`}
+                >
+                  {m.icon} {m.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Геометрические фигуры */}
+            <div className="grid grid-cols-4 gap-1.5">
+              {SHAPE_TOOLS.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => {
+                    playSound('click');
+                    setTool(s.id);
+                    setMobilePanel('none');
+                  }}
+                  className={`py-2 rounded-xl text-xs font-extrabold transition ${
+                    tool === s.id
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'bg-slate-800 text-slate-200'
+                  }`}
+                >
+                  <div>{s.icon}</div>
+                  <div className="text-[10px] opacity-80">{s.label}</div>
+                </button>
+              ))}
+            </div>
+
+            {/* Линейка, транспортир, циркуль, шторка */}
+            <div className="grid grid-cols-4 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  toggleRuler();
+                  setMobilePanel('none');
+                }}
+                className={`py-2 rounded-xl text-xs font-extrabold transition ${
+                  showRuler ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'
+                }`}
+              >
+                📏<div className="text-[10px]">Линейка</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playSound('click');
+                  setShowProtractor((v) => !v);
+                  setMobilePanel('none');
+                }}
+                className={`py-2 rounded-xl text-xs font-extrabold transition ${
+                  showProtractor
+                    ? 'bg-sky-400 text-slate-950'
+                    : 'bg-slate-800 text-slate-200'
+                }`}
+              >
+                📐<div className="text-[10px]">Углы</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playSound('click');
+                  setShowCompass((v) => !v);
+                  setMobilePanel('none');
+                }}
+                className={`py-2 rounded-xl text-xs font-extrabold transition ${
+                  showCompass
+                    ? 'bg-indigo-400 text-slate-950'
+                    : 'bg-slate-800 text-slate-200'
+                }`}
+              >
+                🧭<div className="text-[10px]">Циркуль</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playSound('click');
+                  setShadeOpen((v) => !v);
+                  setMobilePanel('none');
+                }}
+                className={`py-2 rounded-xl text-xs font-extrabold transition ${
+                  shadeOpen ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'
+                }`}
+              >
+                🪟<div className="text-[10px]">Шторка</div>
+              </button>
+            </div>
+
+            {/* Действия с листом */}
+            <div className="flex items-center gap-1.5 pt-1 border-t border-slate-800">
+              {viewMode !== 'glass' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('click');
+                    setSnapToGrid((v) => !v);
+                  }}
+                  className={`px-2.5 py-2 rounded-xl text-[11px] font-bold ${
+                    snapToGrid
+                      ? 'bg-indigo-500/30 text-indigo-200 border border-indigo-400/50'
+                      : 'bg-slate-800 text-slate-400'
+                  }`}
+                >
+                  🧲
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={!canRedo}
+                onClick={handleRedo}
+                className="px-3 py-2 rounded-xl bg-slate-800 disabled:opacity-35 text-xs font-bold"
+                title="Вернуть"
+              >
+                ↪
+              </button>
+              <button
+                type="button"
+                disabled={!hasElements}
+                onClick={handleClearPage}
+                className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-rose-600 disabled:opacity-35 text-xs font-bold"
+                title="Очистить лист"
+              >
+                🗑️
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadPng}
+                className="flex-1 py-2 rounded-xl bg-slate-800 text-xs font-bold"
+              >
+                ⬇ PNG
+              </button>
+              {isTeacher && topic && (
+                <button
+                  type="button"
+                  disabled={savingToLesson}
+                  onClick={handleSaveToLesson}
+                  className="flex-1 py-2 rounded-xl bg-emerald-600 disabled:opacity-50 text-white text-xs font-extrabold"
+                >
+                  {savingToLesson ? '...' : '💾 В урок'}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Тонкая однорядная полоска управления в самом низу */}
+        <div className="bg-slate-900/95 text-white backdrop-blur-md border-t border-slate-700 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-2xl">
+          <div className="grid grid-cols-7 gap-1.5 max-w-md mx-auto">
+            <button
+              type="button"
+              onClick={cycleViewMode}
+              title={`Режим: ${activeModeMeta.label}`}
+              className="h-10 rounded-xl bg-emerald-500 text-slate-950 text-base font-extrabold flex items-center justify-center active:scale-95 transition"
+            >
+              {activeModeMeta.icon}
+            </button>
+
+            {viewMode === 'glass' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  playSound('click');
+                  setTool('cursor');
+                  setMobilePanel('none');
+                }}
+                title="Прокрутка и клики по уроку"
+                className={`h-10 rounded-xl text-base flex items-center justify-center active:scale-95 transition ${
+                  tool === 'cursor'
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'bg-slate-800 text-slate-200'
+                }`}
+              >
+                🖱️
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!canRedo}
+                onClick={handleRedo}
+                title="Вернуть"
+                className="h-10 rounded-xl bg-slate-800 disabled:opacity-35 text-base font-bold flex items-center justify-center active:scale-95 transition"
+              >
+                ↪
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                playSound('click');
+                if (tool === 'cursor' || tool === 'eraser') {
+                  setTool('pen');
+                }
+                setMobilePanel('none');
+              }}
+              title="Рисование"
+              className={`h-10 rounded-xl text-base flex items-center justify-center active:scale-95 transition ${
+                tool !== 'cursor' && tool !== 'eraser'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'bg-slate-800 text-slate-200'
+              }`}
+            >
+              {activeDrawToolIcon}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                playSound('click');
+                setTool('eraser');
+                setMobilePanel('none');
+              }}
+              title="Ластик"
+              className={`h-10 rounded-xl text-base flex items-center justify-center active:scale-95 transition ${
+                tool === 'eraser'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'bg-slate-800 text-slate-200'
+              }`}
+            >
+              🧽
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                playSound('click');
+                setMobilePanel((p) => (p === 'style' ? 'none' : 'style'));
+              }}
+              title="Цвет, кисть и толщина"
+              className={`h-10 rounded-xl flex items-center justify-center active:scale-95 transition ${
+                mobilePanel === 'style'
+                  ? 'bg-indigo-600 ring-2 ring-indigo-300'
+                  : 'bg-slate-800'
+              }`}
+            >
+              <span
+                className="w-5 h-5 rounded-full border-2 border-white shadow-xs"
+                style={{ backgroundColor: color }}
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                playSound('click');
+                setMobilePanel((p) => (p === 'tools' ? 'none' : 'tools'));
+              }}
+              title="Фигуры, линейка, циркуль, шторка и сохранение"
+              className={`h-10 rounded-xl text-base flex items-center justify-center active:scale-95 transition ${
+                mobilePanel === 'tools'
+                  ? 'bg-indigo-600 text-white ring-2 ring-indigo-300'
+                  : hasGeoActive
+                    ? 'bg-indigo-500/30 text-indigo-200 border border-indigo-400/50'
+                    : 'bg-slate-800 text-slate-200'
+              }`}
+            >
+              📐
+            </button>
+
+            <button
+              type="button"
+              disabled={!canUndo}
+              onClick={handleUndo}
+              title="Отменить"
+              className="h-10 rounded-xl bg-slate-800 disabled:opacity-35 text-base font-bold flex items-center justify-center active:scale-95 transition"
+            >
+              ↩
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* ==========================================================
+          ДЕСКТОПНЫЙ / ПРОЕКТОРНЫЙ ПУЛЬТ (>= 768px)
+          ========================================================== */}
+      <div className="hidden md:block fixed bottom-3 left-1/2 -translate-x-1/2 z-[60] max-w-[97vw] print:hidden">
         {toolbarMinimized ? (
           <div className="bg-slate-900/95 text-white backdrop-blur rounded-2xl shadow-2xl border border-slate-700 px-3 py-2 flex items-center gap-2">
             <button
@@ -846,7 +1259,7 @@ export default function BoardDrawOverlay({
             </button>
           </div>
         ) : (
-          <div className="bg-slate-900/95 text-white backdrop-blur-md rounded-2xl shadow-2xl border border-slate-700 px-2.5 py-2 space-y-2">
+          <div className="bg-slate-900/95 text-white backdrop-blur-md rounded-2xl shadow-2xl border border-slate-700 px-3 py-2 space-y-2">
             {/* Верхний ряд: Режим экрана + Инструменты рисования */}
             <div className="flex flex-wrap items-center justify-center gap-1.5">
               <div className="flex items-center gap-0.5 bg-slate-800 p-0.5 rounded-xl">
@@ -861,14 +1274,14 @@ export default function BoardDrawOverlay({
                         : 'text-slate-300 hover:text-white'
                     }`}
                   >
-                    {m.icon} <span className="hidden sm:inline">{m.label}</span>
+                    {m.icon} {m.label}
                   </button>
                 ))}
               </div>
 
-              <div className="h-5 w-px bg-slate-700 hidden sm:block" />
+              <div className="h-5 w-px bg-slate-700" />
 
-              <div className="flex flex-wrap items-center justify-center gap-1">
+              <div className="flex items-center gap-1">
                 {TOOLS.filter((t) => !t.glassOnly || viewMode === 'glass').map((t) => {
                   const active = tool === t.id;
                   return (
@@ -893,7 +1306,7 @@ export default function BoardDrawOverlay({
               </div>
             </div>
 
-            {/* Нижний ряд: Цвета, толщина, сетка, шторка, чертёжные инструменты, история, сохранение */}
+            {/* Нижний ряд: Цвета, толщина, сетка, шторка, гео-инструменты, история, сохранение */}
             <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1 border-t border-slate-800">
               <div className="flex items-center gap-1">
                 {BOARD_COLORS.map((c) => (
@@ -968,15 +1381,11 @@ export default function BoardDrawOverlay({
                 🪟 Шторка
               </button>
 
-              {/* Геометрические инструменты */}
               <div className="flex items-center gap-1">
                 <button
                   type="button"
                   title="Линейка (рисуй ровно вдоль верхнего края)"
-                  onClick={() => {
-                    playSound('click');
-                    setShowRuler((v) => !v);
-                  }}
+                  onClick={toggleRuler}
                   className={`px-2 py-1 rounded-xl text-[11px] font-bold transition ${
                     showRuler
                       ? 'bg-amber-400 text-slate-950'
@@ -1017,9 +1426,8 @@ export default function BoardDrawOverlay({
                 </button>
               </div>
 
-              <div className="h-5 w-px bg-slate-700 hidden sm:block" />
+              <div className="h-5 w-px bg-slate-700" />
 
-              {/* Undo / Redo / Clear */}
               <div className="flex items-center gap-1">
                 <button
                   type="button"
@@ -1050,7 +1458,6 @@ export default function BoardDrawOverlay({
                 </button>
               </div>
 
-              {/* Сохранение */}
               <div className="flex items-center gap-1">
                 <button
                   type="button"

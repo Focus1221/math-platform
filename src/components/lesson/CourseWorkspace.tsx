@@ -960,7 +960,9 @@ export default function CourseWorkspace({
       {/* Просторная центральная зона урока */}
       <main
         className={`flex-1 w-full px-3 sm:px-6 pt-4 pb-28 transition-all ${
-          boardMode && boardLayout === 'split' ? 'md:pr-[51vw]' : ''
+          boardMode && boardLayout === 'split'
+            ? 'pb-[54vh] md:pb-28 md:pr-[51vw]'
+            : ''
         }`}
       >
         {!activeTopic ? (
