@@ -19,6 +19,34 @@ export function IconCursor(props: IconProps) {
   );
 }
 
+export function IconText(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M5 6h14M12 6v13M9 19h6" />
+    </svg>
+  );
+}
+
+export function IconMore(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function IconNote(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M5 4h14a1 1 0 0 1 1 1v9l-5 6H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z" />
+      <path d="M15 20v-5a1 1 0 0 1 1-1h4" />
+      <path d="M8 9h8M8 13h5" />
+    </svg>
+  );
+}
+
 export function IconPen(props: IconProps) {
   return (
     <svg {...base} {...props}>
@@ -56,15 +84,6 @@ export function IconEraser(props: IconProps) {
   );
 }
 
-export function IconShapes(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <rect x="3.5" y="11.5" width="8.5" height="8.5" rx="1.5" />
-      <circle cx="16.5" cy="7.5" r="4" />
-    </svg>
-  );
-}
-
 export function IconLine(props: IconProps) {
   return (
     <svg {...base} {...props}>
@@ -92,11 +111,56 @@ export function IconRect(props: IconProps) {
   );
 }
 
+export function IconTriangle(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M12 4L20 19H4L12 4z" />
+    </svg>
+  );
+}
+
 export function IconCircle(props: IconProps) {
   return (
     <svg {...base} {...props}>
       <circle cx="12" cy="12" r="8" />
       <circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function IconDot(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <circle cx="9" cy="14" r="3.5" fill="currentColor" />
+      <path d="M15 11l2.2-6h.6L20 11M15.8 9.2h3.4" />
+    </svg>
+  );
+}
+
+export function IconCopy(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <rect x="8" y="8" width="12" height="12" rx="2" />
+      <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
+    </svg>
+  );
+}
+
+export function IconFill(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M12 3.5l5.5 6.5a6.5 6.5 0 1 1-11 0L12 3.5z" />
+    </svg>
+  );
+}
+
+export function IconPin(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M4 17h16" />
+      <path d="M6 17v-3M10 17v-2M14 17v-3M18 17v-2" />
+      <path d="M7 9l5-5 5 5" />
+      <path d="M12 4v8" />
     </svg>
   );
 }
@@ -115,16 +179,6 @@ export function IconProtractor(props: IconProps) {
     <svg {...base} {...props}>
       <path d="M3 18a9 9 0 0 1 18 0H3z" />
       <path d="M12 18v-3M7.5 18l1.2-2.2M16.5 18l-1.2-2.2" />
-    </svg>
-  );
-}
-
-export function IconCompass(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <circle cx="12" cy="5" r="2" />
-      <path d="M11 7L6 20M13 7l5 13" />
-      <path d="M7.5 15a8 8 0 0 0 9 0" />
     </svg>
   );
 }
@@ -170,15 +224,6 @@ export function IconPlain(props: IconProps) {
   return (
     <svg {...base} {...props}>
       <rect x="4" y="3" width="16" height="18" rx="2" />
-    </svg>
-  );
-}
-
-export function IconGlass(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <path d="M12 3l9 5-9 5-9-5 9-5z" />
-      <path d="M3 13l9 5 9-5" />
     </svg>
   );
 }
@@ -284,26 +329,6 @@ export function IconClose(props: IconProps) {
   return (
     <svg {...base} {...props}>
       <path d="M6 6l12 12M18 6L6 18" />
-    </svg>
-  );
-}
-
-export function IconEye(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  );
-}
-
-export function IconEyeOff(props: IconProps) {
-  return (
-    <svg {...base} {...props}>
-      <path d="M3 3l18 18" />
-      <path d="M10.6 10.6A2.5 2.5 0 0 0 13.4 13.4" />
-      <path d="M9.9 5.2A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a18 18 0 0 1-3.2 4.3" />
-      <path d="M6.6 6.6A17.7 17.7 0 0 0 2 12s3.6 7 10 7c1.6 0 3.1-.4 4.4-1.1" />
     </svg>
   );
 }

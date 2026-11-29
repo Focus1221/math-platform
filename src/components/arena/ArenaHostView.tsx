@@ -1,0 +1,1010 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import QRCode from 'qrcode';
+import { createClient } from '@/lib/supabase/client';
+import ConfettiBurst from '@/components/ui/ConfettiBurst';
+import { playSound } from '@/lib/audio/sound';
+import {
+  ALL_GENERATORS,
+  GENERATOR_LIST,
+  type TaskDifficulty,
+} from '@/lib/math/generators';
+import {
+  ARENA_BOSSES,
+  formatArenaTimer,
+  generateArenaCode,
+  pickBossForQuarter,
+  type ArenaHitFeedItem,
+  type ArenaMode,
+  type ArenaPhase,
+  type ArenaPlayer,
+  type ArenaRoomState,
+  type PlayerHitPayload,
+  type PlayerJoinPayload,
+} from '@/lib/arena/types';
+import type { RealtimeChannel } from '@supabase/supabase-js';
+
+interface Props {
+  onExit: () => void;
+}
+
+const HP_PRESETS = [
+  { value: 200, label: '200 HP (разминка)' },
+  { value: 400, label: '400 HP (10–15 уч.)' },
+  { value: 650, label: '650 HP (целый класс)' },
+  { value: 1000, label: '1000 HP (мега-босс)' },
+];
+
+const DURATION_PRESETS = [
+  { value: 120, label: '2 мин' },
+  { value: 180, label: '3 мин' },
+  { value: 300, label: '5 мин' },
+];
+
+export default function ArenaHostView({ onExit }: Props) {
+  const supabase = useMemo(() => createClient(), []);
+
+  // Настройки до открытия лобби
+  const [roomCode, setRoomCode] = useState<string>('');
+  const [mode, setMode] = useState<ArenaMode>('boss');
+  const [generatorId, setGeneratorId] = useState<string>('q2_add_sub_frac');
+  const [difficulty, setDifficulty] = useState<TaskDifficulty>('base');
+  const [bossId, setBossId] = useState<string>('dragon');
+  const [bossMaxHp, setBossMaxHp] = useState<number>(400);
+  const [durationSec, setDurationSec] = useState<number>(180);
+
+  // Живое состояние комнаты
+  const [phase, setPhase] = useState<ArenaPhase>('lobby');
+  const [bossHp, setBossHp] = useState<number>(400);
+  const [endsAt, setEndsAt] = useState<number | null>(null);
+  const [remainingSec, setRemainingSec] = useState<number>(180);
+  const [victory, setVictory] = useState<boolean | null>(null);
+  const [players, setPlayers] = useState<ArenaPlayer[]>([]);
+  const [recentHits, setRecentHits] = useState<ArenaHitFeedItem[]>([]);
+  const [bossShakeKey, setBossShakeKey] = useState<number>(0);
+  const [confettiKey, setConfettiKey] = useState<number>(0);
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [channelReady, setChannelReady] = useState<boolean>(false);
+
+  const channelRef = useRef<RealtimeChannel | null>(null);
+  const stateRef = useRef<ArenaRoomState | null>(null);
+
+  const activeGen = ALL_GENERATORS[generatorId] || GENERATOR_LIST[0];
+  const activeBoss =
+    ARENA_BOSSES.find((b) => b.id === bossId) || ARENA_BOSSES[0];
+
+  const groupedGenerators = useMemo(() => {
+    const groups: Record<number, typeof GENERATOR_LIST> = {
+      1: [],
+      2: [],
+      3: [],
+      4: [],
+    };
+    for (const item of GENERATOR_LIST) {
+      groups[item.quarter].push(item);
+    }
+    return groups;
+  }, []);
+
+  const currentSnapshot: ArenaRoomState = useMemo(
+    () => ({
+      code: roomCode,
+      mode,
+      phase,
+      generatorId,
+      topicTitle: activeGen?.title || 'Математика',
+      difficulty,
+      bossId,
+      bossMaxHp,
+      bossHp,
+      durationSec,
+      endsAt,
+      victory,
+      players,
+      recentHits,
+    }),
+    [
+      roomCode,
+      mode,
+      phase,
+      generatorId,
+      activeGen?.title,
+      difficulty,
+      bossId,
+      bossMaxHp,
+      bossHp,
+      durationSec,
+      endsAt,
+      victory,
+      players,
+      recentHits,
+    ]
+  );
+
+  useEffect(() => {
+    stateRef.current = currentSnapshot;
+  }, [currentSnapshot]);
+
+  const broadcastState = useCallback((nextState: ArenaRoomState) => {
+    const ch = channelRef.current;
+    if (!ch) return;
+    void ch.send({
+      type: 'broadcast',
+      event: 'state_sync',
+      payload: nextState,
+    });
+  }, []);
+
+  // Генерация QR-кода для проектора
+  useEffect(() => {
+    if (!roomCode) return;
+    const url = `${window.location.origin}/arena?code=${roomCode}`;
+    QRCode.toDataURL(url, {
+      width: 220,
+      margin: 1,
+      color: { dark: '#0F172A', light: '#FFFFFF' },
+    })
+      .then(setQrDataUrl)
+      .catch(() => {});
+  }, [roomCode]);
+
+  // Подключение к Supabase Realtime каналу комнаты
+  useEffect(() => {
+    if (!roomCode) return;
+
+    const channel = supabase.channel(`arena:${roomCode}`, {
+      config: { broadcast: { self: false } },
+    });
+    channelRef.current = channel;
+
+    channel
+      .on('broadcast', { event: 'player_join' }, ({ payload }) => {
+        const data = payload as Partial<PlayerJoinPayload>;
+        if (!data?.id || !data?.name) return;
+
+        playSound('click');
+        const snap = stateRef.current;
+        if (!snap) return;
+
+        const exists = snap.players.some((p) => p.id === data.id);
+        const nextPlayers = exists
+          ? snap.players.map((p) =>
+              p.id === data.id
+                ? { ...p, name: data.name!, avatar: data.avatar || p.avatar }
+                : p
+            )
+          : [
+              ...snap.players,
+              {
+                id: data.id,
+                name: data.name,
+                avatar: data.avatar || '🦊',
+                score: 0,
+                damage: 0,
+                solved: 0,
+                streak: 0,
+                bestStreak: 0,
+              },
+            ];
+
+        setPlayers(nextPlayers);
+        const nextState: ArenaRoomState = { ...snap, players: nextPlayers };
+        stateRef.current = nextState;
+        broadcastState(nextState);
+      })
+      .on('broadcast', { event: 'request_state' }, () => {
+        if (stateRef.current) {
+          broadcastState(stateRef.current);
+        }
+      })
+      .on('broadcast', { event: 'player_hit' }, ({ payload }) => {
+        const hit = payload as Partial<PlayerHitPayload>;
+        const snap = stateRef.current;
+        if (!snap || snap.phase !== 'playing' || !hit?.id) return;
+
+        const dmg = Math.max(0, Number(hit.damage) || 0);
+        const pts = Math.max(0, Number(hit.points) || 0);
+        const streak = Math.max(0, Number(hit.streak) || 0);
+        const isCrit = streak >= 3;
+
+        const exists = snap.players.some((p) => p.id === hit.id);
+        const nextPlayers: ArenaPlayer[] = exists
+          ? snap.players.map((p) =>
+              p.id === hit.id
+                ? {
+                    ...p,
+                    name: hit.name || p.name,
+                    avatar: hit.avatar || p.avatar,
+                    score: p.score + pts,
+                    damage: p.damage + dmg,
+                    solved: p.solved + 1,
+                    streak,
+                    bestStreak: Math.max(p.bestStreak, streak),
+                  }
+                : p
+            )
+          : [
+              ...snap.players,
+              {
+                id: hit.id,
+                name: hit.name || 'Игрок',
+                avatar: hit.avatar || '🦊',
+                score: pts,
+                damage: dmg,
+                solved: 1,
+                streak,
+                bestStreak: streak,
+              },
+            ];
+
+        const nextHp =
+          snap.mode === 'boss' ? Math.max(0, snap.bossHp - dmg) : snap.bossHp;
+        const bossDefeated = snap.mode === 'boss' && nextHp <= 0;
+
+        const feedItem: ArenaHitFeedItem = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          playerName: hit.name || 'Игрок',
+          avatar: hit.avatar || '🦊',
+          amount: snap.mode === 'boss' ? dmg : pts,
+          isCrit,
+        };
+        const nextHits = [feedItem, ...snap.recentHits].slice(0, 6);
+
+        setPlayers(nextPlayers);
+        setBossHp(nextHp);
+        setRecentHits(nextHits);
+
+        if (snap.mode === 'boss') {
+          setBossShakeKey((k) => k + 1);
+        }
+
+        if (bossDefeated) {
+          playSound('celebrate');
+          setPhase('finished');
+          setVictory(true);
+          setConfettiKey((k) => k + 1);
+          const doneState: ArenaRoomState = {
+            ...snap,
+            phase: 'finished',
+            bossHp: 0,
+            victory: true,
+            players: nextPlayers,
+            recentHits: nextHits,
+          };
+          stateRef.current = doneState;
+          broadcastState(doneState);
+        } else {
+          playSound(isCrit ? 'celebrate' : 'success');
+          const nextState: ArenaRoomState = {
+            ...snap,
+            bossHp: nextHp,
+            players: nextPlayers,
+            recentHits: nextHits,
+          };
+          stateRef.current = nextState;
+          broadcastState(nextState);
+        }
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          setChannelReady(true);
+        }
+      });
+
+    return () => {
+      setChannelReady(false);
+      channelRef.current = null;
+      void supabase.removeChannel(channel);
+    };
+  }, [roomCode, supabase, broadcastState]);
+
+  const finishGame = useCallback(
+    (isVictory: boolean) => {
+      const snap = stateRef.current;
+      if (!snap || snap.phase === 'finished') return;
+
+      playSound('celebrate');
+      setPhase('finished');
+      setVictory(isVictory);
+      setConfettiKey((k) => k + 1);
+
+      const doneState: ArenaRoomState = {
+        ...snap,
+        phase: 'finished',
+        victory: isVictory,
+      };
+      stateRef.current = doneState;
+      broadcastState(doneState);
+    },
+    [broadcastState]
+  );
+
+  // Живой таймер раунда
+  useEffect(() => {
+    if (phase !== 'playing' || !endsAt) return;
+
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+      setRemainingSec(left);
+      if (left <= 0) {
+        finishGame(mode === 'battle');
+      }
+    };
+
+    tick();
+    const id = setInterval(tick, 500);
+    return () => clearInterval(id);
+  }, [phase, endsAt, mode, finishGame]);
+
+  function handleOpenLobby() {
+    playSound('click');
+    const code = generateArenaCode();
+    setRoomCode(code);
+    setPhase('lobby');
+    setBossHp(bossMaxHp);
+    setVictory(null);
+    setPlayers([]);
+    setRecentHits([]);
+    setRemainingSec(durationSec);
+  }
+
+  function handleStartMatch() {
+    const snap = stateRef.current;
+    if (!snap) return;
+
+    playSound('celebrate');
+    const now = Date.now();
+    const nextEndsAt = now + durationSec * 1000;
+    const resetPlayers = snap.players.map((p) => ({
+      ...p,
+      score: 0,
+      damage: 0,
+      solved: 0,
+      streak: 0,
+      bestStreak: 0,
+    }));
+
+    setPhase('playing');
+    setBossHp(bossMaxHp);
+    setEndsAt(nextEndsAt);
+    setRemainingSec(durationSec);
+    setVictory(null);
+    setPlayers(resetPlayers);
+    setRecentHits([]);
+
+    const startedState: ArenaRoomState = {
+      ...snap,
+      phase: 'playing',
+      bossHp: bossMaxHp,
+      bossMaxHp,
+      endsAt: nextEndsAt,
+      victory: null,
+      players: resetPlayers,
+      recentHits: [],
+    };
+    stateRef.current = startedState;
+    broadcastState(startedState);
+  }
+
+  function handleSelectTopic(nextGenId: string) {
+    setGeneratorId(nextGenId);
+    const gen = ALL_GENERATORS[nextGenId];
+    if (gen) {
+      setBossId(pickBossForQuarter(gen.quarter).id);
+    }
+  }
+
+  const sortedPlayers = useMemo(() => {
+    return [...players].sort((a, b) =>
+      mode === 'boss' ? b.damage - a.damage : b.score - a.score
+    );
+  }, [players, mode]);
+
+  const maxMetric = Math.max(
+    1,
+    ...sortedPlayers.map((p) => (mode === 'boss' ? p.damage : p.score))
+  );
+  const hpPct = Math.max(0, Math.min(100, Math.round((bossHp / bossMaxHp) * 100)));
+
+  /* =====================================================================
+     ЭКРАН 1: НАСТРОЙКА КОМНАТЫ (до открытия лобби)
+     ===================================================================== */
+  if (!roomCode) {
+    return (
+      <div className="max-w-3xl mx-auto bg-white rounded-3xl border-2 border-indigo-200 shadow-sm p-5 sm:p-7 space-y-6 animate-pop">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">
+              ⚔️ Создать Математическую Арену
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+              Запусти игру на проекторе — ученики зайдут с телефонов по 4-значному коду или QR.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onExit}
+            className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
+          >
+            ← Назад
+          </button>
+        </div>
+
+        {/* Режим игры */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              playSound('click');
+              setMode('boss');
+            }}
+            className={`text-left p-4 rounded-2xl border-2 transition space-y-1.5 ${
+              mode === 'boss'
+                ? 'bg-rose-50 border-rose-500 ring-2 ring-rose-200'
+                : 'bg-slate-50 border-slate-200 hover:border-indigo-300'
+            }`}
+          >
+            <div className="text-2xl">🐉</div>
+            <div className="text-sm sm:text-base font-extrabold text-slate-900">
+              Командный Босс-файт
+            </div>
+            <p className="text-xs text-slate-600">
+              Весь класс объединяется против босса темы! Каждый верный ответ наносит урон, а 3 подряд — критический удар.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              playSound('click');
+              setMode('battle');
+            }}
+            className={`text-left p-4 rounded-2xl border-2 transition space-y-1.5 ${
+              mode === 'battle'
+                ? 'bg-indigo-50 border-indigo-500 ring-2 ring-indigo-200'
+                : 'bg-slate-50 border-slate-200 hover:border-indigo-300'
+            }`}
+          >
+            <div className="text-2xl">🏆</div>
+            <div className="text-sm sm:text-base font-extrabold text-slate-900">
+              Баттл (Кто быстрее)
+            </div>
+            <p className="text-xs text-slate-600">
+              Живая гонка на очки и точность. Полоски лидеров растут на проекторе в реальном времени, в финале — подиум Топ-3!
+            </p>
+          </button>
+        </div>
+
+        {/* Выбор темы и сложности */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="sm:col-span-2 space-y-1">
+            <label className="block text-xs font-extrabold text-slate-700">
+              Тема для генерации задач (все 58 уроков 5 класса)
+            </label>
+            <select
+              value={generatorId}
+              onChange={(e) => handleSelectTopic(e.target.value)}
+              className="w-full px-3.5 py-2.5 text-xs sm:text-sm font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500"
+            >
+              {([1, 2, 3, 4] as const).map((q) => (
+                <optgroup key={q} label={`${q} четверть`}>
+                  {groupedGenerators[q].map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.title}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-xs font-extrabold text-slate-700">
+              Сложность задач
+            </label>
+            <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-xl">
+              {(
+                [
+                  ['base', 'База'],
+                  ['standard', 'Станд.'],
+                  ['pro', 'Профи'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    playSound('click');
+                    setDifficulty(id);
+                  }}
+                  className={`py-2 rounded-lg text-[11px] font-extrabold transition ${
+                    difficulty === id
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Выбор босса и HP (для Босс-файта) */}
+        {mode === 'boss' && (
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-extrabold text-slate-700">
+                Выбери Босса
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {ARENA_BOSSES.map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => {
+                      playSound('click');
+                      setBossId(b.id);
+                    }}
+                    className={`p-2.5 rounded-2xl border-2 text-center transition ${
+                      bossId === b.id
+                        ? 'bg-indigo-50 border-indigo-500 scale-[1.02]'
+                        : 'bg-white border-slate-200 hover:border-indigo-300'
+                    }`}
+                  >
+                    <div className="text-2xl">{b.emoji}</div>
+                    <div className="text-[11px] font-extrabold text-slate-800 mt-1 leading-tight">
+                      {b.name}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-extrabold text-slate-700">
+                Здоровье Босса (HP)
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {HP_PRESETS.map((hp) => (
+                  <button
+                    key={hp.value}
+                    type="button"
+                    onClick={() => {
+                      playSound('click');
+                      setBossMaxHp(hp.value);
+                    }}
+                    className={`py-2 px-2.5 rounded-xl border-2 text-xs font-extrabold transition ${
+                      bossMaxHp === hp.value
+                        ? 'bg-rose-600 border-rose-700 text-white'
+                        : 'bg-slate-50 border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {hp.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Время раунда */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-extrabold text-slate-700">⏱️ Лимит времени:</span>
+            <div className="inline-flex p-1 bg-slate-100 rounded-xl">
+              {DURATION_PRESETS.map((d) => (
+                <button
+                  key={d.value}
+                  type="button"
+                  onClick={() => {
+                    playSound('click');
+                    setDurationSec(d.value);
+                  }}
+                  className={`px-3 py-1 rounded-lg text-xs font-extrabold transition ${
+                    durationSec === d.value
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  {d.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleOpenLobby}
+            className="btn-tactile px-7 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 text-white text-sm sm:text-base font-extrabold shadow-sm"
+          >
+            🚀 Открыть лобби →
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  /* =====================================================================
+     ЭКРАН 2: ЛОББИ (КОД + QR + СПИСОК ПОДКЛЮЧЁННЫХ УЧЕНИКОВ)
+     ===================================================================== */
+  if (phase === 'lobby') {
+    return (
+      <div className="max-w-5xl mx-auto space-y-5 animate-pop">
+        <div
+          className={`rounded-3xl bg-gradient-to-br ${activeBoss.gradient} text-white p-6 sm:p-8 shadow-lg`}
+        >
+          <div className="flex flex-col md:flex-row items-center justify-between gap-6">
+            <div className="space-y-3 text-center md:text-left">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/20 text-xs font-extrabold">
+                <span>{mode === 'boss' ? `${activeBoss.emoji} Босс-файт` : '🏆 Баттл класса'}</span>
+                <span>·</span>
+                <span>{activeGen?.title}</span>
+              </div>
+              <div className="text-xs sm:text-sm text-white/90 font-bold">
+                Зайдите на <strong>MathHub → Арена</strong> и введите код:
+              </div>
+              <div className="font-mono text-6xl sm:text-7xl font-black tracking-[0.2em] drop-shadow-sm">
+                {roomCode}
+              </div>
+              <div className="text-xs font-bold text-white/85">
+                {channelReady
+                  ? '🟢 Эфир активен — ждём подключения учеников'
+                  : '⏳ Подключаем канал Арены...'}
+              </div>
+            </div>
+
+            {qrDataUrl && (
+              <div className="p-3 rounded-3xl bg-white shadow-xl shrink-0 text-center space-y-1">
+                <img
+                  src={qrDataUrl}
+                  alt={`QR ${roomCode}`}
+                  className="w-40 h-40 sm:w-44 sm:h-44 rounded-2xl"
+                />
+                <div className="text-[11px] font-extrabold text-slate-600">
+                  Сканируй камерой
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Подключённые игроки */}
+        <div className="bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
+              🎮 В комнате: <span className="text-indigo-600">{players.length}</span>{' '}
+              {players.length === 1 ? 'ученик' : 'учеников'}
+            </h3>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setRoomCode('')}
+                className="px-4 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-xs sm:text-sm font-bold text-slate-700"
+              >
+                ⚙ Изменить настройки
+              </button>
+              <button
+                type="button"
+                disabled={!channelReady}
+                onClick={handleStartMatch}
+                className="btn-tactile px-6 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 border-emerald-800 disabled:opacity-50 text-white text-sm sm:text-base font-extrabold shadow-xs"
+              >
+                ⚔️ Начать бой!
+              </button>
+            </div>
+          </div>
+
+          {players.length === 0 ? (
+            <div className="p-8 rounded-2xl bg-slate-50 border border-dashed border-slate-300 text-center text-sm font-semibold text-slate-500">
+              Как только ученики введут код <strong>{roomCode}</strong>, их имена и аватары появятся здесь мгновенно.
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-2.5">
+              {players.map((p) => (
+                <div
+                  key={p.id}
+                  className="px-4 py-2.5 rounded-2xl bg-indigo-50 border-2 border-indigo-200 flex items-center gap-2 text-sm font-extrabold text-indigo-950 animate-pop"
+                >
+                  <span className="text-xl leading-none">{p.avatar}</span>
+                  <span>{p.name}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  /* =====================================================================
+     ЭКРАН 3: ЖИВАЯ БИТВА (БОСС-ФАЙТ ИЛИ БАТТЛ НА ПРОЕКТОРЕ)
+     ===================================================================== */
+  if (phase === 'playing') {
+    return (
+      <div className="max-w-6xl mx-auto space-y-5">
+        <ConfettiBurst burstKey={confettiKey} />
+
+        {/* Верхняя панель статуса */}
+        <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="px-3 py-1 rounded-xl bg-slate-900 text-white font-mono text-sm font-black">
+              КОД: {roomCode}
+            </span>
+            <span className="text-xs sm:text-sm font-extrabold text-slate-700 truncate max-w-[240px] sm:max-w-md">
+              {activeGen?.title}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <span
+              className={`px-3.5 py-1.5 rounded-xl font-mono text-base font-black tabular-nums ${
+                remainingSec <= 30
+                  ? 'bg-rose-600 text-white animate-pulse'
+                  : 'bg-indigo-600 text-white'
+              }`}
+            >
+              ⏱️ {formatArenaTimer(remainingSec)}
+            </span>
+            <button
+              type="button"
+              onClick={() => finishGame(mode === 'battle')}
+              className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold"
+            >
+              Завершить
+            </button>
+          </div>
+        </div>
+
+        {mode === 'boss' ? (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            {/* Сцена с Боссом */}
+            <div
+              key={bossShakeKey}
+              className={`lg:col-span-2 rounded-3xl bg-gradient-to-br ${activeBoss.gradient} text-white p-6 sm:p-8 shadow-xl flex flex-col justify-between gap-6 ${
+                bossShakeKey > 0 ? 'animate-shake' : ''
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-white/80">
+                    {activeBoss.title}
+                  </div>
+                  <h2 className="text-2xl sm:text-3xl font-black">
+                    {activeBoss.name}
+                  </h2>
+                </div>
+                <div className="px-4 py-2 rounded-2xl bg-black/25 backdrop-blur-xs font-mono text-xl sm:text-2xl font-black tabular-nums">
+                  ❤️ {bossHp} / {bossMaxHp}
+                </div>
+              </div>
+
+              {/* Гигантский аватар босса */}
+              <div className="py-4 flex flex-col items-center justify-center">
+                <div className="text-8xl sm:text-9xl leading-none drop-shadow-lg animate-float">
+                  {activeBoss.emoji}
+                </div>
+              </div>
+
+              {/* Полоска HP босса */}
+              <div className="space-y-2">
+                <div className="h-6 w-full rounded-full bg-black/30 p-1 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      hpPct > 50
+                        ? 'bg-gradient-to-r from-emerald-400 to-lime-300'
+                        : hpPct > 25
+                          ? 'bg-gradient-to-r from-amber-400 to-yellow-300'
+                          : 'bg-gradient-to-r from-rose-500 to-orange-400'
+                    }`}
+                    style={{ width: `${hpPct}%` }}
+                  />
+                </div>
+                <div className="flex justify-between text-xs font-extrabold text-white/90">
+                  <span>Атакует весь класс ({players.length} уч.)</span>
+                  <span>{hpPct}% HP осталось</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Правая колонка: лента ударов + Топ героев */}
+            <div className="space-y-4">
+              <div className="bg-white rounded-3xl border border-slate-200 p-4 space-y-2.5">
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-rose-600">
+                  💥 Последние удары
+                </h3>
+                {recentHits.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-2">
+                    Ждём первый верный ответ от класса...
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {recentHits.map((h) => (
+                      <div
+                        key={h.id}
+                        className={`px-3 py-2 rounded-xl text-xs font-extrabold flex items-center justify-between gap-2 animate-pop ${
+                          h.isCrit
+                            ? 'bg-amber-50 border border-amber-300 text-amber-950'
+                            : 'bg-slate-50 border border-slate-200 text-slate-800'
+                        }`}
+                      >
+                        <span className="truncate">
+                          {h.avatar} {h.playerName}
+                        </span>
+                        <span className="font-mono text-rose-600 shrink-0">
+                          −{h.amount} {h.isCrit ? '🔥 КРИТ!' : ''}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-white rounded-3xl border border-slate-200 p-4 space-y-2.5">
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-indigo-600">
+                  🏆 Лучшие бойцы
+                </h3>
+                <div className="space-y-2">
+                  {sortedPlayers.slice(0, 6).map((p, i) => (
+                    <div
+                      key={p.id}
+                      className="flex items-center justify-between gap-2 text-xs font-bold"
+                    >
+                      <span className="truncate">
+                        {i + 1}. {p.avatar} {p.name}
+                      </span>
+                      <span className="font-mono font-extrabold text-indigo-700 shrink-0">
+                        {p.damage} ур. ({p.solved})
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* ГОНКА БАТТЛА */
+          <div className="bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 space-y-4">
+            <h2 className="text-lg sm:text-xl font-extrabold text-slate-900">
+              🏁 Живая таблица лидеров
+            </h2>
+            {sortedPlayers.length === 0 ? (
+              <p className="text-sm text-slate-500 py-8 text-center">
+                Ждём первые решённые задачи...
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {sortedPlayers.slice(0, 10).map((p, idx) => {
+                  const widthPct = Math.max(8, Math.round((p.score / maxMetric) * 100));
+                  return (
+                    <div key={p.id} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs sm:text-sm font-extrabold">
+                        <span className="flex items-center gap-2 truncate">
+                          <span className="w-6 text-slate-400">#{idx + 1}</span>
+                          <span className="text-lg">{p.avatar}</span>
+                          <span className="truncate">{p.name}</span>
+                          {p.streak >= 3 && (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px]">
+                              🔥 ×{p.streak}
+                            </span>
+                          )}
+                        </span>
+                        <span className="font-mono text-indigo-700 shrink-0 tabular-nums">
+                          {p.score} очк. ({p.solved} зад.)
+                        </span>
+                      </div>
+                      <div className="h-4 rounded-full bg-slate-100 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            idx === 0
+                              ? 'bg-gradient-to-r from-amber-400 to-orange-500'
+                              : idx === 1
+                                ? 'bg-gradient-to-r from-indigo-500 to-violet-500'
+                                : 'bg-gradient-to-r from-emerald-500 to-teal-500'
+                          }`}
+                          style={{ width: `${widthPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  /* =====================================================================
+     ЭКРАН 4: ФИНАЛЬНЫЙ ПОДИУМ И ПОБЕДА
+     ===================================================================== */
+  const top3 = sortedPlayers.slice(0, 3);
+  const totalSolved = players.reduce((s, p) => s + p.solved, 0);
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-6 animate-pop">
+      <ConfettiBurst burstKey={confettiKey} />
+
+      <div
+        className={`rounded-3xl p-6 sm:p-8 text-white text-center shadow-lg space-y-3 ${
+          mode === 'boss' && victory === false
+            ? 'bg-gradient-to-br from-slate-700 to-slate-900'
+            : 'bg-gradient-to-br from-indigo-600 via-violet-600 to-fuchsia-600'
+        }`}
+      >
+        <div className="text-5xl sm:text-6xl">
+          {mode === 'boss' ? (victory ? '🏆' : '⏰') : '🏆'}
+        </div>
+        <h2 className="text-2xl sm:text-4xl font-black">
+          {mode === 'boss'
+            ? victory
+              ? `${activeBoss.name} повержен!`
+              : 'Время вышло — Босс уцелел!'
+            : 'Баттл завершён!'}
+        </h2>
+        <p className="text-sm text-white/90 font-semibold">
+          Класс решил вместе <strong>{totalSolved}</strong> задач по теме «{activeGen?.title}»
+        </p>
+      </div>
+
+      {/* Подиум Топ-3 */}
+      {top3.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+          {top3.map((p, idx) => (
+            <div
+              key={p.id}
+              className={`rounded-3xl border-2 p-5 text-center space-y-2 bg-white shadow-xs ${
+                idx === 0
+                  ? 'border-amber-400 ring-2 ring-amber-200 sm:order-2 sm:py-7'
+                  : idx === 1
+                    ? 'border-slate-300 sm:order-1'
+                    : 'border-orange-300 sm:order-3'
+              }`}
+            >
+              <div className="text-3xl">
+                {idx === 0 ? '🥇' : idx === 1 ? '🥈' : '🥉'}
+              </div>
+              <div className="text-4xl">{p.avatar}</div>
+              <div className="text-base font-extrabold text-slate-900 truncate">
+                {p.name}
+              </div>
+              <div className="font-mono text-lg font-black text-indigo-700">
+                {mode === 'boss' ? `${p.damage} урона` : `${p.score} очков`}
+              </div>
+              <div className="text-xs font-bold text-slate-500">
+                Решено: {p.solved} · Макс. серия: 🔥 {p.bestStreak}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-center gap-3">
+        <button
+          type="button"
+          onClick={handleStartMatch}
+          className="btn-tactile px-6 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 border-emerald-800 text-white text-sm font-extrabold"
+        >
+          ↻ Сыграть ещё раз с этим классом
+        </button>
+        <button
+          type="button"
+          onClick={() => setRoomCode('')}
+          className="px-5 py-3 rounded-2xl bg-white border border-slate-200 hover:border-indigo-300 text-slate-700 text-sm font-extrabold"
+        >
+          ⚙ Новая тема / Босс
+        </button>
+        <button
+          type="button"
+          onClick={onExit}
+          className="px-5 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold"
+        >
+          Выйти
+        </button>
+      </div>
+    </div>
+  );
+}

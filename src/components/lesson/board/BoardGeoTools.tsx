@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { GRID_STEP, type Point } from './boardTypes';
 
 export interface RulerState {
@@ -16,26 +16,17 @@ interface ProtractorState {
   angle: number;
 }
 
-interface CompassState {
-  cx: number;
-  cy: number;
-  radius: number;
-}
-
 interface Props {
   showRuler: boolean;
   showProtractor: boolean;
-  showCompass: boolean;
+  zoom: number;
   ruler: RulerState;
   onRulerChange: (next: RulerState) => void;
   onCloseRuler: () => void;
   onCloseProtractor: () => void;
-  onCloseCompass: () => void;
-  onDrawCompassCircle: (center: Point, radius: number) => void;
 }
 
-const RULER_HEIGHT = 56;
-const PROTRACTOR_R = 132;
+const RULER_HEIGHT = 52;
 
 export function snapPointToRulerEdge(
   pt: Point,
@@ -76,39 +67,58 @@ function snapAngle(deg: number): number {
   return Math.round(normalized);
 }
 
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
 export default function BoardGeoTools({
   showRuler,
   showProtractor,
-  showCompass,
+  zoom,
   ruler,
   onRulerChange,
   onCloseRuler,
   onCloseProtractor,
-  onCloseCompass,
-  onDrawCompassCircle,
 }: Props) {
   const overlayRef = useRef<HTMLDivElement | null>(null);
+  const [box, setBox] = useState({ w: 400, h: 520 });
 
   const [protractor, setProtractor] = useState<ProtractorState>({
-    cx: 260,
+    cx: 200,
     cy: 260,
     angle: 0,
   });
 
-  const [compass, setCompass] = useState<CompassState>({
-    cx: 320,
-    cy: 240,
-    radius: GRID_STEP * 4,
-  });
+  useEffect(() => {
+    const el = overlayRef.current;
+    if (!el) return;
+
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setBox({ w: rect.width, h: rect.height });
+      }
+    };
+
+    updateSize();
+    const obs = new ResizeObserver(updateSize);
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+
+  const protractorR = Math.max(82, Math.min(132, Math.floor((box.w - 44) / 2)));
+
+  useEffect(() => {
+    if (!showProtractor) return;
+    setProtractor({
+      cx: Math.round(box.w / 2),
+      cy: Math.round(clamp(box.h * 0.56, protractorR + 58, box.h - 90)),
+      angle: 0,
+    });
+  }, [showProtractor]);
 
   const dragRef = useRef<{
-    kind:
-      | 'ruler-move'
-      | 'ruler-rotate'
-      | 'protractor-move'
-      | 'protractor-rotate'
-      | 'compass-move'
-      | 'compass-radius';
+    kind: 'ruler-move' | 'ruler-rotate' | 'protractor-move' | 'protractor-rotate';
     startX: number;
     startY: number;
     origX: number;
@@ -141,21 +151,20 @@ export default function BoardGeoTools({
     if (d.kind === 'ruler-move') {
       onRulerChange({
         ...ruler,
-        x: d.origX + dx,
-        y: d.origY + dy,
+        x: clamp(d.origX + dx, -ruler.length * 0.5, box.w - 40),
+        y: clamp(d.origY + dy, 48, box.h - 60),
       });
     } else if (d.kind === 'ruler-rotate') {
       const currAngle = getPointerAngleFromPivot(e.clientX, e.clientY, ruler.x, ruler.y);
-      const nextAngle = snapAngle(d.origAngle + (currAngle - d.startPointerAngle));
       onRulerChange({
         ...ruler,
-        angle: nextAngle,
+        angle: snapAngle(d.origAngle + (currAngle - d.startPointerAngle)),
       });
     } else if (d.kind === 'protractor-move') {
       setProtractor((prev) => ({
         ...prev,
-        cx: d.origX + dx,
-        cy: d.origY + dy,
+        cx: clamp(d.origX + dx, 40, box.w - 40),
+        cy: clamp(d.origY + dy, 60, box.h - 40),
       }));
     } else if (d.kind === 'protractor-rotate') {
       const currAngle = getPointerAngleFromPivot(
@@ -164,25 +173,10 @@ export default function BoardGeoTools({
         protractor.cx,
         protractor.cy
       );
-      const nextAngle = snapAngle(d.origAngle + (currAngle - d.startPointerAngle));
       setProtractor((prev) => ({
         ...prev,
-        angle: nextAngle,
+        angle: snapAngle(d.origAngle + (currAngle - d.startPointerAngle)),
       }));
-    } else if (d.kind === 'compass-move') {
-      setCompass((prev) => ({
-        ...prev,
-        cx: d.origX + dx,
-        cy: d.origY + dy,
-      }));
-    } else if (d.kind === 'compass-radius') {
-      const rect = overlayRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const px = e.clientX - rect.left;
-      const py = e.clientY - rect.top;
-      const dist = Math.hypot(px - compass.cx, py - compass.cy);
-      const clamped = Math.max(GRID_STEP, Math.min(260, Math.round(dist)));
-      setCompass((prev) => ({ ...prev, radius: clamped }));
     }
   }
 
@@ -192,8 +186,8 @@ export default function BoardGeoTools({
     dragRef.current = null;
   }
 
-  const cmCount = Math.floor(ruler.length / GRID_STEP);
-  const compassCm = (compass.radius / GRID_STEP).toFixed(1).replace('.', ',');
+  const cmPx = GRID_STEP * zoom;
+  const tickCount = Math.floor((ruler.length / cmPx) * 2);
 
   return (
     <div
@@ -244,8 +238,8 @@ export default function BoardGeoTools({
               stroke="#EA580C"
               strokeWidth={3}
             />
-            {Array.from({ length: cmCount * 2 + 1 }, (_, i) => {
-              const x = (i * GRID_STEP) / 2;
+            {Array.from({ length: tickCount + 1 }, (_, i) => {
+              const x = (i * cmPx) / 2;
               const isMajor = i % 2 === 0;
               return (
                 <g key={i}>
@@ -253,14 +247,14 @@ export default function BoardGeoTools({
                     x1={x}
                     y1={0}
                     x2={x}
-                    y2={isMajor ? 16 : 9}
+                    y2={isMajor ? 15 : 8}
                     stroke="#78350F"
-                    strokeWidth={isMajor ? 1.6 : 1}
+                    strokeWidth={isMajor ? 1.5 : 0.9}
                   />
                   {isMajor && i > 0 && x < ruler.length - 16 && (
                     <text
                       x={x}
-                      y={28}
+                      y={27}
                       textAnchor="middle"
                       fontSize={10}
                       fontWeight={800}
@@ -279,7 +273,6 @@ export default function BoardGeoTools({
             className="absolute bottom-1 left-2.5 flex items-center gap-1.5 text-[10px] font-extrabold pointer-events-none"
           >
             <span>{ruler.angle}°</span>
-            <span style={{ opacity: 0.7 }}>· ведите ручкой по оранжевому краю</span>
           </div>
 
           <button
@@ -291,7 +284,7 @@ export default function BoardGeoTools({
             }}
             title="Убрать линейку"
             style={{ backgroundColor: '#FDE68A', color: '#78350F' }}
-            className="absolute bottom-1 right-9 w-5 h-5 rounded-md hover:opacity-80 text-[10px] font-extrabold flex items-center justify-center"
+            className="absolute bottom-1 right-7 w-5 h-5 rounded-md hover:opacity-80 text-[10px] font-extrabold flex items-center justify-center"
           >
             ✕
           </button>
@@ -315,7 +308,7 @@ export default function BoardGeoTools({
                 ),
               };
             }}
-            title="Потяните, чтобы повернуть линейку"
+            title="Повернуть линейку"
             style={{ backgroundColor: '#D97706', color: '#FFFFFF' }}
             className="absolute -right-3.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full shadow-md border-2 border-white flex items-center justify-center text-xs font-extrabold cursor-grab active:cursor-grabbing"
           >
@@ -328,12 +321,12 @@ export default function BoardGeoTools({
       {showProtractor && (
         <div
           style={{
-            left: protractor.cx - PROTRACTOR_R,
-            top: protractor.cy - PROTRACTOR_R,
-            width: PROTRACTOR_R * 2,
-            height: PROTRACTOR_R + 24,
+            left: protractor.cx - protractorR,
+            top: protractor.cy - protractorR,
+            width: protractorR * 2,
+            height: protractorR + 24,
             transform: `rotate(${protractor.angle}deg)`,
-            transformOrigin: `${PROTRACTOR_R}px ${PROTRACTOR_R}px`,
+            transformOrigin: `${protractorR}px ${protractorR}px`,
           }}
           onPointerDown={(e) => {
             e.stopPropagation();
@@ -351,23 +344,23 @@ export default function BoardGeoTools({
           className="absolute pointer-events-auto cursor-move touch-none"
         >
           <svg
-            width={PROTRACTOR_R * 2}
-            height={PROTRACTOR_R + 24}
-            viewBox={`0 0 ${PROTRACTOR_R * 2} ${PROTRACTOR_R + 24}`}
+            width={protractorR * 2}
+            height={protractorR + 24}
+            viewBox={`0 0 ${protractorR * 2} ${protractorR + 24}`}
             className="drop-shadow-lg"
           >
             <path
-              d={`M 4 ${PROTRACTOR_R} A ${PROTRACTOR_R - 4} ${PROTRACTOR_R - 4} 0 0 1 ${PROTRACTOR_R * 2 - 4} ${PROTRACTOR_R} L ${PROTRACTOR_R * 2 - 4} ${PROTRACTOR_R + 14} L 4 ${PROTRACTOR_R + 14} Z`}
-              fill="rgba(224, 242, 254, 0.84)"
+              d={`M 4 ${protractorR} A ${protractorR - 4} ${protractorR - 4} 0 0 1 ${protractorR * 2 - 4} ${protractorR} L ${protractorR * 2 - 4} ${protractorR + 14} L 4 ${protractorR + 14} Z`}
+              fill="rgba(224, 242, 254, 0.86)"
               stroke="#0284C7"
               strokeWidth={2}
             />
-            <circle cx={PROTRACTOR_R} cy={PROTRACTOR_R} r={4} fill="#0284C7" />
+            <circle cx={protractorR} cy={protractorR} r={4} fill="#0284C7" />
             <line
               x1={8}
-              y1={PROTRACTOR_R}
-              x2={PROTRACTOR_R * 2 - 8}
-              y2={PROTRACTOR_R}
+              y1={protractorR}
+              x2={protractorR * 2 - 8}
+              y2={protractorR}
               stroke="#0284C7"
               strokeWidth={1.2}
               strokeDasharray="4 3"
@@ -376,24 +369,24 @@ export default function BoardGeoTools({
             {Array.from({ length: 37 }, (_, i) => i * 5).map((deg) => {
               const rad = (-deg * Math.PI) / 180;
               const isMajor = deg % 10 === 0;
-              const outer = PROTRACTOR_R - 5;
-              const inner = isMajor ? outer - 14 : outer - 8;
+              const outer = protractorR - 5;
+              const inner = isMajor ? outer - 12 : outer - 7;
               return (
                 <g key={deg}>
                   <line
-                    x1={PROTRACTOR_R + inner * Math.cos(rad)}
-                    y1={PROTRACTOR_R + inner * Math.sin(rad)}
-                    x2={PROTRACTOR_R + outer * Math.cos(rad)}
-                    y2={PROTRACTOR_R + outer * Math.sin(rad)}
+                    x1={protractorR + inner * Math.cos(rad)}
+                    y1={protractorR + inner * Math.sin(rad)}
+                    x2={protractorR + outer * Math.cos(rad)}
+                    y2={protractorR + outer * Math.sin(rad)}
                     stroke="#0369A1"
-                    strokeWidth={isMajor ? 1.5 : 0.9}
+                    strokeWidth={isMajor ? 1.4 : 0.85}
                   />
                   {deg % 30 === 0 && (
                     <text
-                      x={PROTRACTOR_R + (outer - 25) * Math.cos(rad)}
-                      y={PROTRACTOR_R + (outer - 25) * Math.sin(rad) + 3.5}
+                      x={protractorR + (outer - 22) * Math.cos(rad)}
+                      y={protractorR + (outer - 22) * Math.sin(rad) + 3.5}
                       textAnchor="middle"
-                      fontSize={10}
+                      fontSize={protractorR < 105 ? 8.5 : 10}
                       fontWeight={800}
                       fill="#0C4A6E"
                     >
@@ -443,133 +436,6 @@ export default function BoardGeoTools({
             className="absolute -right-2.5 bottom-3 w-7 h-7 rounded-full shadow-md border-2 border-white flex items-center justify-center text-xs font-extrabold cursor-grab active:cursor-grabbing"
           >
             ↻
-          </div>
-        </div>
-      )}
-
-      {/* 3. ЦИРКУЛЬ */}
-      {showCompass && (
-        <div
-          style={{
-            left: compass.cx - compass.radius - 16,
-            top: compass.cy - compass.radius - 16,
-            width: (compass.radius + 16) * 2,
-            height: (compass.radius + 16) * 2,
-          }}
-          className="absolute pointer-events-none"
-        >
-          <svg
-            width={(compass.radius + 16) * 2}
-            height={(compass.radius + 16) * 2}
-            className="block"
-          >
-            <circle
-              cx={compass.radius + 16}
-              cy={compass.radius + 16}
-              r={compass.radius}
-              fill="rgba(79, 70, 229, 0.06)"
-              stroke="#4F46E5"
-              strokeWidth={1.8}
-              strokeDasharray="6 5"
-            />
-            <line
-              x1={compass.radius + 16}
-              y1={compass.radius + 16}
-              x2={compass.radius + 16 + compass.radius}
-              y2={compass.radius + 16}
-              stroke="#4F46E5"
-              strokeWidth={2}
-            />
-          </svg>
-
-          <div
-            style={{
-              left: compass.radius + 16 - 14,
-              top: compass.radius + 16 - 14,
-              backgroundColor: '#4F46E5',
-              color: '#FFFFFF',
-            }}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.currentTarget.setPointerCapture(e.pointerId);
-              dragRef.current = {
-                kind: 'compass-move',
-                startX: e.clientX,
-                startY: e.clientY,
-                origX: compass.cx,
-                origY: compass.cy,
-                origAngle: 0,
-                startPointerAngle: 0,
-              };
-            }}
-            title="Переместить центр циркуля"
-            className="absolute w-7 h-7 rounded-full border-2 border-white shadow-md flex items-center justify-center text-xs font-extrabold pointer-events-auto cursor-move touch-none"
-          >
-            ✚
-          </div>
-
-          <div
-            style={{
-              left: compass.radius * 2 + 16 - 14,
-              top: compass.radius + 16 - 14,
-              backgroundColor: '#059669',
-              color: '#FFFFFF',
-            }}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.currentTarget.setPointerCapture(e.pointerId);
-              dragRef.current = {
-                kind: 'compass-radius',
-                startX: e.clientX,
-                startY: e.clientY,
-                origX: compass.cx,
-                origY: compass.cy,
-                origAngle: 0,
-                startPointerAngle: 0,
-              };
-            }}
-            title="Изменить радиус"
-            className="absolute w-7 h-7 rounded-full border-2 border-white shadow-md flex items-center justify-center text-xs font-extrabold pointer-events-auto cursor-ew-resize touch-none"
-          >
-            ↔
-          </div>
-
-          <div
-            style={{
-              left: compass.radius + 16,
-              top: compass.radius + 16 + 24,
-              backgroundColor: '#0F172A',
-              color: '#FFFFFF',
-            }}
-            className="absolute -translate-x-1/2 pointer-events-auto flex items-center gap-2 px-2.5 py-1.5 rounded-xl shadow-xl border border-white/15 whitespace-nowrap"
-          >
-            <span style={{ color: '#A5B4FC' }} className="text-[11px] font-extrabold tabular-nums">
-              R = {compassCm} см
-            </span>
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                onDrawCompassCircle({ x: compass.cx, y: compass.cy }, compass.radius);
-              }}
-              style={{ backgroundColor: '#10B981', color: '#052E16' }}
-              className="px-2 py-0.5 rounded-lg text-[11px] font-extrabold"
-            >
-              Начертить
-            </button>
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                onCloseCompass();
-              }}
-              style={{ backgroundColor: '#334155', color: '#FFFFFF' }}
-              className="px-1.5 py-0.5 rounded-lg text-[10px] font-bold"
-            >
-              ✕
-            </button>
           </div>
         </div>
       )}

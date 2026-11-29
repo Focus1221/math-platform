@@ -6,20 +6,31 @@ import { playSound } from '@/lib/audio/sound';
 import {
   BOARD_COLORS,
   BOARD_WIDTHS,
+  DEFAULT_CAMERA,
   GRID_STEP,
   createEmptyPage,
   drawBoardBackground,
   drawBoardElement,
-  drawCoordHoverCursor,
-  getCoordOrigin,
+  drawSnapIndicator,
+  elementIntersectsRect,
+  findSnapPoint,
+  getElementHandles,
+  getElementPrimaryAnchor,
+  getElementSummary,
+  getNextPointLabel,
   hitTestElement,
-  snapPoint,
+  screenToWorld,
+  translateElement,
+  updateElementHandle,
+  worldToScreen,
   type BoardBg,
+  type BoardCamera,
   type BoardElement,
   type BoardPage,
   type BoardTool,
   type BoardViewMode,
   type Point,
+  type SnapResult,
 } from './board/boardTypes';
 import BoardGeoTools, {
   snapPointToRulerEdge,
@@ -32,21 +43,23 @@ import {
   IconChevronRight,
   IconCircle,
   IconClose,
-  IconCompass,
   IconCoords,
+  IconCopy,
   IconCursor,
+  IconDot,
   IconDownload,
   IconEraser,
-  IconEye,
-  IconEyeOff,
+  IconFill,
   IconFull,
-  IconGlass,
   IconGrid,
   IconHighlighter,
   IconLaser,
   IconLine,
   IconMagnet,
+  IconMore,
+  IconNote,
   IconPen,
+  IconPin,
   IconPlain,
   IconPlus,
   IconProtractor,
@@ -56,7 +69,9 @@ import {
   IconSave,
   IconShade,
   IconSplit,
+  IconText,
   IconTrash,
+  IconTriangle,
   IconUndo,
 } from './board/BoardIcons';
 import type { Material, Topic } from '@/types/db';
@@ -72,7 +87,18 @@ interface StoredBoardSnapshot {
   pages: { id: string; bg: BoardBg; elements: BoardElement[] }[];
 }
 
-type OpenPopover = 'none' | 'shapes' | 'geo' | 'style' | 'bg';
+interface TextEditorState {
+  mode: 'create' | 'edit';
+  elementId?: string;
+  pos: Point;
+  text: string;
+  fontSize: number;
+  isCard: boolean;
+}
+
+type OpenPopover = 'none' | 'brush' | 'shapes' | 'bg' | 'more' | 'selColor';
+type BrushTool = 'pen' | 'highlighter' | 'laser';
+type ShapeTool = 'line' | 'arrow' | 'rect' | 'triangle' | 'circle' | 'point';
 
 interface Props {
   onExitBoard: () => void;
@@ -82,11 +108,19 @@ interface Props {
   onLayoutChange?: (mode: BoardViewMode) => void;
 }
 
-const SHAPE_TOOLS: { id: BoardTool; label: string; Icon: typeof IconLine }[] = [
+const BRUSH_TOOLS: { id: BrushTool; label: string; Icon: typeof IconPen }[] = [
+  { id: 'pen', label: 'Ручка', Icon: IconPen },
+  { id: 'highlighter', label: 'Маркер', Icon: IconHighlighter },
+  { id: 'laser', label: 'Лазер', Icon: IconLaser },
+];
+
+const SHAPE_TOOLS: { id: ShapeTool; label: string; Icon: typeof IconLine }[] = [
   { id: 'line', label: 'Отрезок', Icon: IconLine },
   { id: 'arrow', label: 'Луч', Icon: IconArrow },
   { id: 'rect', label: 'Прямоуг.', Icon: IconRect },
+  { id: 'triangle', label: 'Треуг.', Icon: IconTriangle },
   { id: 'circle', label: 'Круг', Icon: IconCircle },
+  { id: 'point', label: 'Точка A', Icon: IconDot },
 ];
 
 const BG_LIST: { id: BoardBg; label: string; Icon: typeof IconGrid }[] = [
@@ -96,8 +130,47 @@ const BG_LIST: { id: BoardBg; label: string; Icon: typeof IconGrid }[] = [
   { id: 'plain', label: 'Чистый лист', Icon: IconPlain },
 ];
 
+const MATH_QUICK_SYMBOLS = [
+  '/',
+  '×',
+  '÷',
+  '−',
+  '±',
+  '=',
+  '≠',
+  '≤',
+  '≥',
+  '°',
+  '²',
+  '³',
+  'π',
+  '√',
+  '(',
+  ')',
+];
+
 function getBoardStorageKey(topicId?: string | null): string {
-  return `mathhub_board_v1_${topicId || 'global'}`;
+  return `mathhub_board_v3_${topicId || 'global'}`;
+}
+
+function clampZoom(z: number): number {
+  return Math.max(0.5, Math.min(2.5, Math.round(z * 100) / 100));
+}
+
+function isValidElement(el: unknown): el is BoardElement {
+  if (!el || typeof el !== 'object') return false;
+  const kind = (el as { kind?: unknown }).kind;
+  return (
+    kind === 'pen' ||
+    kind === 'highlighter' ||
+    kind === 'line' ||
+    kind === 'arrow' ||
+    kind === 'rect' ||
+    kind === 'triangle' ||
+    kind === 'circle' ||
+    kind === 'point' ||
+    kind === 'text'
+  );
 }
 
 export default function BoardDrawOverlay({
@@ -113,38 +186,80 @@ export default function BoardDrawOverlay({
   const mainCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const liveCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const [viewMode, setViewMode] = useState<BoardViewMode>('glass');
+  // Доска сразу открывается на весь экран (100%), доступен быстрый переход в «Сплит»
+  const [viewMode, setViewMode] = useState<'full' | 'split'>('full');
   const [pages, setPages] = useState<BoardPage[]>(() => [createEmptyPage('grid')]);
   const [pageIdx, setPageIdx] = useState(0);
+  const [camera, setCamera] = useState<BoardCamera>(DEFAULT_CAMERA);
 
   const [tool, setTool] = useState<BoardTool>('pen');
-  const [lastShapeTool, setLastShapeTool] = useState<BoardTool>('line');
+  const [lastBrushTool, setLastBrushTool] = useState<BrushTool>('pen');
+  const [lastShapeTool, setLastShapeTool] = useState<ShapeTool>('line');
   const [color, setColor] = useState<string>('#2563EB');
   const [width, setWidth] = useState<number>(3);
-  const [snapToGrid, setSnapToGrid] = useState<boolean>(true);
-  const [showMeasurements, setShowMeasurements] = useState<boolean>(true);
-  const [shadeOpen, setShadeOpen] = useState<boolean>(false);
-  const [shadeTopPct, setShadeTopPct] = useState<number>(52);
-  const [chromeHidden, setChromeHidden] = useState<boolean>(false);
+  const [fillShapes, setFillShapes] = useState<boolean>(false);
+  const [snapEnabled, setSnapEnabled] = useState<boolean>(true);
   const [openPopover, setOpenPopover] = useState<OpenPopover>('none');
+  const [confirmClear, setConfirmClear] = useState<boolean>(false);
 
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [textModal, setTextModal] = useState<TextEditorState | null>(null);
+  const [liveMeasure, setLiveMeasure] = useState<string>('');
+  const [isInteracting, setIsInteracting] = useState<boolean>(false);
+  const [spacePressed, setSpacePressed] = useState<boolean>(false);
+
+  // Приборы и шторка
   const [showRuler, setShowRuler] = useState<boolean>(false);
   const [showProtractor, setShowProtractor] = useState<boolean>(false);
-  const [showCompass, setShowCompass] = useState<boolean>(false);
+  const [shadeOpen, setShadeOpen] = useState<boolean>(false);
+  const [shadeTopPct, setShadeTopPct] = useState<number>(52);
   const [ruler, setRuler] = useState<RulerState>({
-    x: 64,
+    x: 40,
     y: 160,
     angle: 0,
-    length: 392,
+    length: 336,
   });
 
   const [savingToLesson, setSavingToLesson] = useState<boolean>(false);
   const [toast, setToast] = useState<string>('');
 
+  // Живые рефы для высокочастотных событий Canvas
   const activeDraftRef = useRef<BoardElement | null>(null);
-  const hoverCoordRef = useRef<Point | null>(null);
+  const draftOriginRef = useRef<Point | null>(null);
+  const snapIndicatorRef = useRef<SnapResult | null>(null);
+  const marqueeRef = useRef<{ start: Point; end: Point } | null>(null);
   const eraseSnapshotRef = useRef<BoardElement[] | null>(null);
   const erasedDuringDragRef = useRef<boolean>(false);
+
+  const moveDragRef = useRef<{
+    startWorld: Point;
+    primaryOrigAnchor: Point;
+    origElements: Map<string, BoardElement>;
+    origList: BoardElement[];
+    moved: boolean;
+  } | null>(null);
+
+  const handleDragRef = useRef<{
+    elementId: string;
+    handleId: string;
+    origElement: BoardElement;
+    origList: BoardElement[];
+    moved: boolean;
+  } | null>(null);
+
+  const panDragRef = useRef<{
+    startScreen: Point;
+    origPanX: number;
+    origPanY: number;
+  } | null>(null);
+
+  const pointersRef = useRef(new Map<number, Point>());
+  const pinchRef = useRef<{
+    startDist: number;
+    startCenter: Point;
+    startCamera: BoardCamera;
+  } | null>(null);
+
   const laserTrailRef = useRef<LaserSample[]>([]);
   const laserRafRef = useRef<number | null>(null);
   const pointerDownRef = useRef<boolean>(false);
@@ -152,8 +267,12 @@ export default function BoardDrawOverlay({
 
   const safePageIdx = Math.min(pageIdx, Math.max(0, pages.length - 1));
   const currentPage = pages[safePageIdx];
+
   const pagesRef = useRef(pages);
   const safePageIdxRef = useRef(safePageIdx);
+  const cameraRef = useRef(camera);
+  const selectedIdsRef = useRef(selectedIds);
+  const spacePressedRef = useRef(spacePressed);
 
   const boardStorageKey = getBoardStorageKey(topic?.id);
   const loadedStorageKeyRef = useRef<string | null>(null);
@@ -163,9 +282,29 @@ export default function BoardDrawOverlay({
     safePageIdxRef.current = safePageIdx;
   }, [pages, safePageIdx]);
 
-  // Восстановление сохранённых листов доски при открытии или смене темы
+  useEffect(() => {
+    cameraRef.current = camera;
+  }, [camera]);
+
+  useEffect(() => {
+    selectedIdsRef.current = selectedIds;
+  }, [selectedIds]);
+
+  useEffect(() => {
+    spacePressedRef.current = spacePressed;
+  }, [spacePressed]);
+
+  useEffect(() => {
+    if (openPopover !== 'more') setConfirmClear(false);
+  }, [openPopover]);
+
+  // Загрузка сохранённых листов темы
   useEffect(() => {
     loadedStorageKeyRef.current = null;
+    setSelectedIds([]);
+    setTextModal(null);
+    setCamera(DEFAULT_CAMERA);
+
     try {
       const raw = window.localStorage.getItem(boardStorageKey);
       if (raw) {
@@ -180,7 +319,9 @@ export default function BoardDrawOverlay({
               p.bg === 'plain'
                 ? p.bg
                 : 'grid',
-            elements: Array.isArray(p.elements) ? p.elements : [],
+            elements: Array.isArray(p.elements)
+              ? p.elements.filter(isValidElement)
+              : [],
             undoStack: [],
             redoStack: [],
           }));
@@ -196,7 +337,7 @@ export default function BoardDrawOverlay({
         }
       }
     } catch {
-      // Игнорируем повреждённый кэш или ограничения приватного режима
+      // Игнорируем ограничения приватного режима
     }
 
     setPages([createEmptyPage('grid')]);
@@ -204,7 +345,7 @@ export default function BoardDrawOverlay({
     loadedStorageKeyRef.current = boardStorageKey;
   }, [boardStorageKey]);
 
-  // Автосохранение листов доски при каждом изменении
+  // Автосохранение листов
   useEffect(() => {
     if (loadedStorageKeyRef.current !== boardStorageKey) return;
     try {
@@ -246,7 +387,7 @@ export default function BoardDrawOverlay({
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(''), 2600);
+    toastTimerRef.current = setTimeout(() => setToast(''), 2300);
   }, []);
 
   const redrawMain = useCallback(() => {
@@ -272,20 +413,27 @@ export default function BoardDrawOverlay({
     const page = pagesRef.current[safePageIdxRef.current];
     if (!page) return;
 
-    const isDark = viewMode !== 'glass' && page.bg === 'chalk';
-    const coordOrigin =
-      viewMode !== 'glass' && page.bg === 'coords'
-        ? getCoordOrigin(rect.width, rect.height)
-        : null;
+    const cam = cameraRef.current;
+    const isDark = page.bg === 'chalk';
+    const isCoords = page.bg === 'coords';
+    const selSet = new Set(selectedIdsRef.current);
+    const singleSelected = selSet.size === 1;
 
-    if (viewMode !== 'glass') {
-      drawBoardBackground(ctx, rect.width, rect.height, page.bg);
-    }
+    drawBoardBackground(ctx, rect.width, rect.height, page.bg, cam);
 
     for (const el of page.elements) {
-      drawBoardElement(ctx, el, { coordOrigin, isDark });
+      const isSel = selSet.has(el.id);
+      drawBoardElement(ctx, el, {
+        width: rect.width,
+        height: rect.height,
+        camera: cam,
+        isCoords,
+        isDark,
+        isSelected: isSel,
+        showHandles: isSel && singleSelected,
+      });
     }
-  }, [viewMode]);
+  }, []);
 
   const redrawLive = useCallback(() => {
     const canvas = liveCanvasRef.current;
@@ -308,24 +456,44 @@ export default function BoardDrawOverlay({
     ctx.clearRect(0, 0, rect.width, rect.height);
 
     const page = pagesRef.current[safePageIdxRef.current];
-    const isDark = viewMode !== 'glass' && page?.bg === 'chalk';
-    const coordOrigin =
-      viewMode !== 'glass' && page?.bg === 'coords'
-        ? getCoordOrigin(rect.width, rect.height)
-        : null;
-
-    if (coordOrigin && hoverCoordRef.current && !activeDraftRef.current) {
-      drawCoordHoverCursor(ctx, hoverCoordRef.current, coordOrigin);
-    }
+    const cam = cameraRef.current;
+    const isDark = page?.bg === 'chalk';
+    const isCoords = page?.bg === 'coords';
 
     if (activeDraftRef.current) {
       drawBoardElement(ctx, activeDraftRef.current, {
-        coordOrigin,
+        width: rect.width,
+        height: rect.height,
+        camera: cam,
+        isCoords,
         isDark,
-        isLiveDraft: true,
       });
     }
 
+    if (snapIndicatorRef.current) {
+      drawSnapIndicator(ctx, snapIndicatorRef.current, rect.width, rect.height, cam);
+    }
+
+    // Рамка группового выделения
+    if (marqueeRef.current) {
+      const s1 = worldToScreen(marqueeRef.current.start, rect.width, rect.height, cam);
+      const s2 = worldToScreen(marqueeRef.current.end, rect.width, rect.height, cam);
+      const x = Math.min(s1.x, s2.x);
+      const y = Math.min(s1.y, s2.y);
+      const w = Math.abs(s2.x - s1.x);
+      const h = Math.abs(s2.y - s1.y);
+
+      ctx.save();
+      ctx.fillStyle = 'rgba(99, 102, 241, 0.12)';
+      ctx.strokeStyle = '#6366F1';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 4]);
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeRect(x, y, w, h);
+      ctx.restore();
+    }
+
+    // Хвост лазерной указки
     const now = performance.now();
     const lifetimeMs = 1100;
     laserTrailRef.current = laserTrailRef.current.filter(
@@ -366,7 +534,7 @@ export default function BoardDrawOverlay({
       ctx.stroke();
       ctx.restore();
     }
-  }, [viewMode]);
+  }, []);
 
   const ensureLaserLoop = useCallback(() => {
     if (laserRafRef.current !== null) return;
@@ -384,7 +552,7 @@ export default function BoardDrawOverlay({
   useEffect(() => {
     redrawMain();
     redrawLive();
-  }, [pages, safePageIdx, viewMode, redrawMain, redrawLive]);
+  }, [pages, safePageIdx, viewMode, camera, selectedIds, redrawMain, redrawLive]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -397,64 +565,41 @@ export default function BoardDrawOverlay({
     return () => observer.disconnect();
   }, [redrawMain, redrawLive]);
 
-  function switchViewMode(nextMode: BoardViewMode) {
-    playSound('click');
-    setViewMode(nextMode);
-    setOpenPopover('none');
-    hoverCoordRef.current = null;
-    if (nextMode !== 'glass' && tool === 'cursor') {
-      setTool('pen');
+  // Масштабирование колёсиком мыши / тачпадом вокруг курсора
+  useEffect(() => {
+    const canvas = liveCanvasRef.current;
+    if (!canvas) return;
+
+    function onWheel(e: WheelEvent) {
+      e.preventDefault();
+      const rect = canvas!.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+
+      setCamera((prev) => {
+        if (e.ctrlKey || Math.abs(e.deltaY) >= 4) {
+          const factor = e.deltaY < 0 ? 1.1 : 0.91;
+          const nextZoom = clampZoom(prev.zoom * factor);
+          if (nextZoom === prev.zoom) return prev;
+          const wx = (sx - rect.width / 2 - prev.panX) / prev.zoom;
+          const wy = (sy - rect.height / 2 - prev.panY) / prev.zoom;
+          return {
+            zoom: nextZoom,
+            panX: sx - rect.width / 2 - wx * nextZoom,
+            panY: sy - rect.height / 2 - wy * nextZoom,
+          };
+        }
+        return {
+          ...prev,
+          panX: prev.panX - e.deltaX,
+          panY: prev.panY - e.deltaY,
+        };
+      });
     }
-  }
 
-  function toggleRuler() {
-    playSound('click');
-    setShowRuler((prev) => {
-      const next = !prev;
-      if (next && containerRef.current) {
-        const rect = containerRef.current.getBoundingClientRect();
-        const maxCm = Math.max(
-          6,
-          Math.min(14, Math.floor((rect.width - 64) / GRID_STEP))
-        );
-        setRuler({
-          x: Math.max(16, Math.round((rect.width - maxCm * GRID_STEP) / 2)),
-          y: Math.max(84, Math.round(rect.height * 0.36)),
-          angle: 0,
-          length: maxCm * GRID_STEP,
-        });
-      }
-      return next;
-    });
-  }
-
-  function setPageBg(nextBg: BoardBg) {
-    playSound('click');
-    if (nextBg === 'chalk' && color === '#0F172A') {
-      setColor('#FFFFFF');
-    } else if (nextBg !== 'chalk' && color === '#FFFFFF') {
-      setColor('#0F172A');
-    }
-    hoverCoordRef.current = null;
-    setPages((prev) =>
-      prev.map((p, idx) => (idx === safePageIdx ? { ...p, bg: nextBg } : p))
-    );
-    setOpenPopover('none');
-  }
-
-  function addNewPage() {
-    playSound('click');
-    const nextPage = createEmptyPage(currentPage?.bg || 'grid');
-    setPages((prev) => [...prev, nextPage]);
-    setPageIdx(pages.length);
-  }
-
-  function deleteCurrentPage() {
-    if (pages.length <= 1) return;
-    playSound('click');
-    setPages((prev) => prev.filter((_, idx) => idx !== safePageIdx));
-    setPageIdx(Math.max(0, safePageIdx - 1));
-  }
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onWheel);
+  }, []);
 
   const updateCurrentPageElements = useCallback(
     (updater: (elements: BoardElement[]) => BoardElement[], pushUndo = true) => {
@@ -479,6 +624,7 @@ export default function BoardDrawOverlay({
 
   const handleUndo = useCallback(() => {
     playSound('click');
+    setSelectedIds([]);
     setPages((prev) =>
       prev.map((page, idx) => {
         if (idx !== safePageIdxRef.current || page.undoStack.length === 0) return page;
@@ -495,6 +641,7 @@ export default function BoardDrawOverlay({
 
   const handleRedo = useCallback(() => {
     playSound('click');
+    setSelectedIds([]);
     setPages((prev) =>
       prev.map((page, idx) => {
         if (idx !== safePageIdxRef.current || page.redoStack.length === 0) return page;
@@ -509,40 +656,70 @@ export default function BoardDrawOverlay({
     );
   }, []);
 
-  function handleClearPage() {
-    if (!currentPage || currentPage.elements.length === 0) return;
+  const handleDeleteSelected = useCallback(() => {
+    const ids = new Set(selectedIdsRef.current);
+    if (ids.size === 0) return;
     playSound('click');
-    updateCurrentPageElements(() => [], true);
-    setOpenPopover('none');
-  }
-
-  function handleDrawCompassCircle(center: Point, radius: number) {
-    playSound('success');
     updateCurrentPageElements(
-      (els) => [
-        ...els,
-        {
-          id: `el-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          kind: 'circle',
-          color,
-          width,
-          start: center,
-          end: { x: center.x + radius, y: center.y },
-          showMeasure: showMeasurements,
-        },
-      ],
+      (els) => els.filter((el) => !ids.has(el.id)),
       true
     );
-  }
+    setSelectedIds([]);
+    setOpenPopover('none');
+  }, [updateCurrentPageElements]);
 
+  const handleDuplicateSelected = useCallback(() => {
+    const ids = new Set(selectedIdsRef.current);
+    if (ids.size === 0) return;
+    const cur = pagesRef.current[safePageIdxRef.current];
+    if (!cur) return;
+
+    const clones: BoardElement[] = [];
+    for (const el of cur.elements) {
+      if (!ids.has(el.id)) continue;
+      const moved = translateElement(el, GRID_STEP, GRID_STEP);
+      clones.push({
+        ...moved,
+        id: `el-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      });
+    }
+
+    if (clones.length === 0) return;
+    playSound('success');
+    updateCurrentPageElements((els) => [...els, ...clones], true);
+    setSelectedIds(clones.map((c) => c.id));
+    showToast('Продублировано');
+  }, [updateCurrentPageElements, showToast]);
+
+  // Горячие клавиши + Пробел для сдвига холста
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        setSpacePressed(true);
+        return;
+      }
+
       const k = e.key.toLowerCase();
 
       if (e.key === 'Escape') {
         setOpenPopover('none');
+        setSelectedIds([]);
+        return;
+      }
+
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIdsRef.current.length > 0) {
+        e.preventDefault();
+        handleDeleteSelected();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && k === 'd' && selectedIdsRef.current.length > 0) {
+        e.preventDefault();
+        handleDuplicateSelected();
         return;
       }
 
@@ -552,6 +729,7 @@ export default function BoardDrawOverlay({
         else handleUndo();
         return;
       }
+
       if ((e.ctrlKey || e.metaKey) && k === 'y') {
         e.preventDefault();
         handleRedo();
@@ -559,53 +737,461 @@ export default function BoardDrawOverlay({
       }
 
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (k === 'p') setTool('pen');
-      else if (k === 'h') setTool('highlighter');
-      else if (k === 'l') setTool('laser');
+      if (k === 'v') setTool('select');
+      else if (k === 'p') {
+        setTool('pen');
+        setLastBrushTool('pen');
+      } else if (k === 'h') {
+        setTool('highlighter');
+        setLastBrushTool('highlighter');
+      } else if (k === 'l') {
+        setTool('laser');
+        setLastBrushTool('laser');
+      } else if (k === 't') setTool('text');
       else if (k === 'e') setTool('eraser');
-      else if (k === 'v' && viewMode === 'glass') setTool('cursor');
     }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo, viewMode]);
 
-  function getRelativePoint(e: React.PointerEvent<HTMLCanvasElement>): Point {
+    function onKeyUp(e: KeyboardEvent) {
+      if (e.code === 'Space') {
+        setSpacePressed(false);
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [handleUndo, handleRedo, handleDeleteSelected, handleDuplicateSelected]);
+
+  function toggleRuler() {
+    playSound('click');
+    setShowRuler((prev) => {
+      const next = !prev;
+      if (next && containerRef.current) {
+        const rect = containerRef.current.getBoundingClientRect();
+        const maxCm = Math.max(
+          5,
+          Math.min(13, Math.floor((rect.width - 56) / GRID_STEP))
+        );
+        const len = maxCm * GRID_STEP;
+        setRuler({
+          x: Math.max(12, Math.round((rect.width - len) / 2)),
+          y: Math.max(76, Math.round(rect.height * 0.38)),
+          angle: 0,
+          length: len,
+        });
+      }
+      return next;
+    });
+  }
+
+  function setPageBg(nextBg: BoardBg) {
+    playSound('click');
+    if (nextBg === 'chalk' && color === '#0F172A') {
+      setColor('#FFFFFF');
+    } else if (nextBg !== 'chalk' && color === '#FFFFFF') {
+      setColor('#0F172A');
+    }
+    setPages((prev) =>
+      prev.map((p, idx) => (idx === safePageIdx ? { ...p, bg: nextBg } : p))
+    );
+    setOpenPopover('none');
+  }
+
+  function addNewPage() {
+    playSound('click');
+    setSelectedIds([]);
+    setCamera(DEFAULT_CAMERA);
+    const nextPage = createEmptyPage(currentPage?.bg || 'grid');
+    setPages((prev) => [...prev, nextPage]);
+    setPageIdx(pages.length);
+  }
+
+  function deleteCurrentPage() {
+    if (pages.length <= 1) return;
+    playSound('click');
+    setSelectedIds([]);
+    setPages((prev) => prev.filter((_, idx) => idx !== safePageIdx));
+    setPageIdx(Math.max(0, safePageIdx - 1));
+    setOpenPopover('none');
+  }
+
+  function handleClearPage() {
+    if (!currentPage || currentPage.elements.length === 0) return;
+    if (!confirmClear) {
+      playSound('click');
+      setConfirmClear(true);
+      return;
+    }
+    playSound('click');
+    updateCurrentPageElements(() => [], true);
+    setSelectedIds([]);
+    setConfirmClear(false);
+    setOpenPopover('none');
+    showToast('Лист очищен');
+  }
+
+  function handleInsertLessonTask() {
+    if (!topic) return;
+    playSound('success');
+    const rect = containerRef.current?.getBoundingClientRect();
+    const cardW = rect ? Math.min(340, Math.max(220, rect.width - 48)) : 320;
+    const cam = cameraRef.current;
+
+    const topCenterWorld = rect
+      ? screenToWorld(
+          { x: rect.width / 2 - (cardW * cam.zoom) / 2, y: 74 },
+          rect.width,
+          rect.height,
+          cam
+        )
+      : { x: -160, y: -140 };
+
+    const header = `📌 ${topic.order_index}. ${topic.title}`;
+    const body = topic.value_example?.trim()
+      ? `${header}\n${topic.value_example.trim()}`
+      : header;
+
+    const created: BoardElement = {
+      id: `el-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      kind: 'text',
+      color,
+      fontSize: 15,
+      pos: topCenterWorld,
+      text: body,
+      isCard: true,
+      maxWidth: cardW,
+    };
+
+    updateCurrentPageElements((els) => [...els, created], true);
+    setSelectedIds([created.id]);
+    setTool('select');
+    setOpenPopover('none');
+    showToast('Задача добавлена на доску');
+  }
+
+  function handleToggleMeasureSelected() {
+    const ids = new Set(selectedIds);
+    if (ids.size === 0) return;
+    playSound('click');
+    updateCurrentPageElements(
+      (els) =>
+        els.map((el) => {
+          if (!ids.has(el.id)) return el;
+          if (
+            el.kind === 'line' ||
+            el.kind === 'arrow' ||
+            el.kind === 'rect' ||
+            el.kind === 'triangle' ||
+            el.kind === 'circle'
+          ) {
+            return { ...el, showMeasure: !el.showMeasure };
+          }
+          if (el.kind === 'point') {
+            return { ...el, showCoords: el.showCoords === false };
+          }
+          return el;
+        }),
+      true
+    );
+  }
+
+  function handleToggleFillSelected() {
+    const ids = new Set(selectedIds);
+    if (ids.size === 0) return;
+    playSound('click');
+    updateCurrentPageElements(
+      (els) =>
+        els.map((el) => {
+          if (!ids.has(el.id)) return el;
+          if (el.kind === 'rect' || el.kind === 'triangle' || el.kind === 'circle') {
+            return { ...el, filled: !el.filled };
+          }
+          return el;
+        }),
+      true
+    );
+  }
+
+  function handleRecolorSelected(nextColor: string) {
+    const ids = new Set(selectedIds);
+    if (ids.size === 0) return;
+    playSound('click');
+    setColor(nextColor);
+    updateCurrentPageElements(
+      (els) =>
+        els.map((el) => (ids.has(el.id) ? { ...el, color: nextColor } : el)),
+      true
+    );
+    setOpenPopover('none');
+  }
+
+  function handleSaveTextModal() {
+    if (!textModal) return;
+    const clean = textModal.text.trim();
+    if (!clean) {
+      setTextModal(null);
+      return;
+    }
+
+    playSound('success');
+    if (textModal.mode === 'edit' && textModal.elementId) {
+      const targetId = textModal.elementId;
+      updateCurrentPageElements(
+        (els) =>
+          els.map((el) =>
+            el.id === targetId && el.kind === 'text'
+              ? {
+                  ...el,
+                  text: clean,
+                  fontSize: textModal.fontSize,
+                  isCard: textModal.isCard,
+                  color,
+                }
+              : el
+          ),
+        true
+      );
+      setSelectedIds([targetId]);
+    } else {
+      const created: BoardElement = {
+        id: `el-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        kind: 'text',
+        color,
+        fontSize: textModal.fontSize,
+        pos: textModal.pos,
+        text: clean,
+        isCard: textModal.isCard,
+      };
+      updateCurrentPageElements((els) => [...els, created], true);
+      setSelectedIds([created.id]);
+    }
+
+    setTextModal(null);
+    setTool('select');
+  }
+
+  function getScreenAndWorld(e: React.PointerEvent<HTMLCanvasElement>): {
+    screenPt: Point;
+    worldPt: Point;
+    rect: DOMRect;
+  } {
     const rect = e.currentTarget.getBoundingClientRect();
-    return {
+    const screenPt = {
       x: e.clientX - rect.left,
       y: e.clientY - rect.top,
     };
+    return {
+      screenPt,
+      worldPt: screenToWorld(screenPt, rect.width, rect.height, cameraRef.current),
+      rect,
+    };
   }
 
-  const shouldSnapShapes =
-    snapToGrid &&
-    viewMode !== 'glass' &&
-    (currentPage?.bg === 'grid' || currentPage?.bg === 'coords');
+  function findTopmostHit(worldPt: Point): BoardElement | null {
+    const cur = pagesRef.current[safePageIdxRef.current];
+    if (!cur) return null;
+    const zoom = cameraRef.current.zoom;
+    for (let i = cur.elements.length - 1; i >= 0; i--) {
+      if (hitTestElement(cur.elements[i], worldPt, zoom)) {
+        return cur.elements[i];
+      }
+    }
+    return null;
+  }
+
+  function eraseAtWorldPoint(worldPt: Point) {
+    const cur = pagesRef.current[safePageIdxRef.current];
+    if (!cur || cur.elements.length === 0) return;
+    const zoom = cameraRef.current.zoom;
+
+    const remaining = cur.elements.filter((el) => !hitTestElement(el, worldPt, zoom));
+    if (remaining.length !== cur.elements.length) {
+      erasedDuringDragRef.current = true;
+      updateCurrentPageElements(() => remaining, false);
+    }
+  }
 
   function handlePointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
     setOpenPopover('none');
-    if (viewMode === 'glass' && tool === 'cursor') return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    pointerDownRef.current = true;
+    const { screenPt, worldPt, rect } = getScreenAndWorld(e);
 
-    const basePt = getRelativePoint(e);
+    // Трекинг мультитача (2 пальца → зум + панорамирование)
+    pointersRef.current.set(e.pointerId, screenPt);
+    e.currentTarget.setPointerCapture(e.pointerId);
+
+    if (pointersRef.current.size === 2) {
+      activeDraftRef.current = null;
+      marqueeRef.current = null;
+      moveDragRef.current = null;
+      handleDragRef.current = null;
+      snapIndicatorRef.current = null;
+      setLiveMeasure('');
+      redrawLive();
+
+      const [p1, p2] = Array.from(pointersRef.current.values());
+      pinchRef.current = {
+        startDist: Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
+        startCenter: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 },
+        startCamera: { ...cameraRef.current },
+      };
+      setIsInteracting(true);
+      return;
+    }
+
+    // Панорамирование по средней кнопке мыши или с зажатым Пробелом
+    if (e.button === 1 || spacePressedRef.current) {
+      pointerDownRef.current = true;
+      setIsInteracting(true);
+      panDragRef.current = {
+        startScreen: screenPt,
+        origPanX: cameraRef.current.panX,
+        origPanY: cameraRef.current.panY,
+      };
+      return;
+    }
+
+    const curPage = pagesRef.current[safePageIdxRef.current];
+    const elements = curPage?.elements || [];
+    const bg = curPage?.bg || 'grid';
+    const cam = cameraRef.current;
+
+    // 1. ТЕКСТ И ФОРМУЛА
+    if (tool === 'text') {
+      const hit = findTopmostHit(worldPt);
+      if (hit && hit.kind === 'text') {
+        setTextModal({
+          mode: 'edit',
+          elementId: hit.id,
+          pos: hit.pos,
+          text: hit.text,
+          fontSize: hit.fontSize,
+          isCard: Boolean(hit.isCard),
+        });
+      } else {
+        const snap = findSnapPoint(worldPt, elements, {
+          snapEnabled,
+          bg,
+          zoom: cam.zoom,
+        });
+        setTextModal({
+          mode: 'create',
+          pos: snap.point,
+          text: '',
+          fontSize: 22,
+          isCard: false,
+        });
+      }
+      return;
+    }
+
+    // 2. ТОЧКА С АВТОПОДПИСЬЮ (A, B, C...)
+    if (tool === 'point') {
+      const snap = findSnapPoint(worldPt, elements, {
+        snapEnabled,
+        bg,
+        zoom: cam.zoom,
+      });
+      const label = getNextPointLabel(elements);
+      const created: BoardElement = {
+        id: `el-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        kind: 'point',
+        color,
+        pos: snap.point,
+        label,
+        showCoords: bg === 'coords',
+      };
+      playSound('success');
+      updateCurrentPageElements((els) => [...els, created], true);
+      setSelectedIds([created.id]);
+      return;
+    }
+
+    // 3. ВЫБОР, ПЕРЕМЕЩЕНИЕ С МАГНИТОМ, РУЧКИ ВЕРШИН И РАМКА ВЫДЕЛЕНИЯ
+    if (tool === 'select') {
+      pointerDownRef.current = true;
+
+      // Сначала проверяем попадание в ручку редактирования (если выделена 1 фигура)
+      if (selectedIdsRef.current.length === 1) {
+        const selEl = elements.find((el) => el.id === selectedIdsRef.current[0]);
+        if (selEl) {
+          const handles = getElementHandles(selEl);
+          for (const h of handles) {
+            const hs = worldToScreen(h.worldPt, rect.width, rect.height, cam);
+            if (Math.hypot(screenPt.x - hs.x, screenPt.y - hs.y) <= 14) {
+              setIsInteracting(true);
+              handleDragRef.current = {
+                elementId: selEl.id,
+                handleId: h.id,
+                origElement: selEl,
+                origList: elements,
+                moved: false,
+              };
+              return;
+            }
+          }
+        }
+      }
+
+      const hit = findTopmostHit(worldPt);
+      if (hit) {
+        const alreadySelected = selectedIdsRef.current.includes(hit.id);
+        const nextSelIds = alreadySelected ? selectedIdsRef.current : [hit.id];
+        if (!alreadySelected) setSelectedIds(nextSelIds);
+
+        const origMap = new Map<string, BoardElement>();
+        for (const el of elements) {
+          if (nextSelIds.includes(el.id)) origMap.set(el.id, el);
+        }
+
+        setIsInteracting(true);
+        moveDragRef.current = {
+          startWorld: worldPt,
+          primaryOrigAnchor: getElementPrimaryAnchor(hit),
+          origElements: origMap,
+          origList: elements,
+          moved: false,
+        };
+        return;
+      }
+
+      // Пустое место → начинаем рамку группового выделения
+      setSelectedIds([]);
+      setIsInteracting(true);
+      marqueeRef.current = { start: worldPt, end: worldPt };
+      redrawLive();
+      return;
+    }
+
+    // 4. РИСОВАНИЕ, ФИГУРЫ, ЛАЗЕР, ЛАСТИК
+    setSelectedIds([]);
+    pointerDownRef.current = true;
+    setIsInteracting(true);
+
     const rulerSnap =
       showRuler && (tool === 'pen' || tool === 'highlighter' || tool === 'line')
-        ? snapPointToRulerEdge(basePt, ruler)
-        : { snapped: basePt, onEdge: false };
-    const rawPt = rulerSnap.snapped;
+        ? snapPointToRulerEdge(screenPt, ruler)
+        : { snapped: screenPt, onEdge: false };
+    const worldFromRuler = rulerSnap.onEdge
+      ? screenToWorld(rulerSnap.snapped, rect.width, rect.height, cam)
+      : worldPt;
 
     if (tool === 'laser') {
-      laserTrailRef.current.push({ x: basePt.x, y: basePt.y, t: performance.now() });
+      laserTrailRef.current.push({
+        x: screenPt.x,
+        y: screenPt.y,
+        t: performance.now(),
+      });
       ensureLaserLoop();
       return;
     }
 
     if (tool === 'eraser') {
-      const cur = pagesRef.current[safePageIdxRef.current];
-      eraseSnapshotRef.current = cur ? cur.elements : [];
+      eraseSnapshotRef.current = elements;
       erasedDuringDragRef.current = false;
-      eraseAtPoint(basePt);
+      eraseAtWorldPoint(worldPt);
       return;
     }
 
@@ -615,137 +1201,380 @@ export default function BoardDrawOverlay({
         kind: tool,
         color,
         width,
-        points: [rawPt],
+        points: [worldFromRuler],
       };
       redrawLive();
       return;
     }
 
-    if (
-      tool === 'line' ||
-      tool === 'arrow' ||
-      tool === 'rect' ||
-      tool === 'circle'
-    ) {
-      const finalPt = rulerSnap.onEdge
-        ? rawPt
-        : snapPoint(rawPt, shouldSnapShapes);
+    // Фигуры с магнитом
+    const snap = rulerSnap.onEdge
+      ? { point: worldFromRuler, kind: 'none' as const }
+      : findSnapPoint(worldPt, elements, { snapEnabled, bg, zoom: cam.zoom });
+    snapIndicatorRef.current = snap;
+
+    const id = `el-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    if (tool === 'line' || tool === 'arrow') {
       activeDraftRef.current = {
-        id: `el-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id,
         kind: tool,
         color,
         width,
-        start: finalPt,
-        end: finalPt,
-        showMeasure: showMeasurements,
+        start: snap.point,
+        end: snap.point,
+        showMeasure: false,
       };
-      redrawLive();
+    } else if (tool === 'rect') {
+      activeDraftRef.current = {
+        id,
+        kind: 'rect',
+        color,
+        width,
+        start: snap.point,
+        end: snap.point,
+        filled: fillShapes,
+        showMeasure: false,
+      };
+    } else if (tool === 'triangle') {
+      draftOriginRef.current = snap.point;
+      activeDraftRef.current = {
+        id,
+        kind: 'triangle',
+        color,
+        width,
+        p1: snap.point,
+        p2: snap.point,
+        p3: snap.point,
+        filled: fillShapes,
+        showMeasure: false,
+      }
+    } else if (tool === 'circle') {
+      activeDraftRef.current = {
+        id,
+        kind: 'circle',
+        color,
+        width,
+        center: snap.point,
+        radius: 0,
+        filled: fillShapes,
+        showMeasure: false,
+      };
     }
-  }
 
-  function eraseAtPoint(pt: Point) {
-    const cur = pagesRef.current[safePageIdxRef.current];
-    if (!cur || cur.elements.length === 0) return;
-
-    const remaining = cur.elements.filter((el) => !hitTestElement(el, pt, 16));
-    if (remaining.length !== cur.elements.length) {
-      erasedDuringDragRef.current = true;
-      updateCurrentPageElements(() => remaining, false);
-    }
+    redrawLive();
   }
 
   function handlePointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
-    const basePt = getRelativePoint(e);
+    const { screenPt, worldPt, rect } = getScreenAndWorld(e);
 
-    if (!pointerDownRef.current) {
-      if (
-        viewMode !== 'glass' &&
-        currentPage?.bg === 'coords' &&
-        tool !== 'eraser' &&
-        tool !== 'laser' &&
-        e.pointerType !== 'touch'
-      ) {
-        hoverCoordRef.current = snapPoint(basePt, snapToGrid);
-        redrawLive();
-      } else if (hoverCoordRef.current) {
-        hoverCoordRef.current = null;
-        redrawLive();
-      }
+    if (pointersRef.current.has(e.pointerId)) {
+      pointersRef.current.set(e.pointerId, screenPt);
+    }
+
+    // Двухпальцевый зум и панорамирование
+    if (pointersRef.current.size === 2 && pinchRef.current) {
+      const [p1, p2] = Array.from(pointersRef.current.values());
+      const dist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+      const center = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+
+      const base = pinchRef.current;
+      const nextZoom = clampZoom(base.startCamera.zoom * (dist / base.startDist));
+      const anchorWorldX =
+        (base.startCenter.x - rect.width / 2 - base.startCamera.panX) /
+        base.startCamera.zoom;
+      const anchorWorldY =
+        (base.startCenter.y - rect.height / 2 - base.startCamera.panY) /
+        base.startCamera.zoom;
+
+      setCamera({
+        zoom: nextZoom,
+        panX: center.x - rect.width / 2 - anchorWorldX * nextZoom,
+        panY: center.y - rect.height / 2 - anchorWorldY * nextZoom,
+      });
       return;
     }
 
-    hoverCoordRef.current = null;
-    const rulerSnap =
-      showRuler && (tool === 'pen' || tool === 'highlighter' || tool === 'line')
-        ? snapPointToRulerEdge(basePt, ruler)
-        : { snapped: basePt, onEdge: false };
-    const rawPt = rulerSnap.snapped;
+    if (!pointerDownRef.current) return;
+
+    // Сдвиг холста мышкой
+    if (panDragRef.current) {
+      const p = panDragRef.current;
+      setCamera((prev) => ({
+        ...prev,
+        panX: p.origPanX + (screenPt.x - p.startScreen.x),
+        panY: p.origPanY + (screenPt.y - p.startScreen.y),
+      }));
+      return;
+    }
+
+    const curPage = pagesRef.current[safePageIdxRef.current];
+    const elements = curPage?.elements || [];
+    const bg = curPage?.bg || 'grid';
+    const cam = cameraRef.current;
+    const isCoords = bg === 'coords';
+
+    // 1. Перетаскивание вершины/ручки с магнитом
+    if (handleDragRef.current) {
+      const hd = handleDragRef.current;
+      const orig = hd.origElement;
+      const angleAnchor =
+        orig.kind === 'line' || orig.kind === 'arrow'
+          ? hd.handleId === 'start'
+            ? orig.end
+            : orig.start
+          : null;
+
+      const snap = findSnapPoint(worldPt, hd.origList, {
+        snapEnabled,
+        bg,
+        zoom: cam.zoom,
+        excludeIds: new Set([hd.elementId]),
+        angleAnchor,
+      });
+      snapIndicatorRef.current = snap;
+
+      const updated = updateElementHandle(orig, hd.handleId, snap.point);
+      hd.moved = true;
+      updateCurrentPageElements(
+        (els) => els.map((el) => (el.id === hd.elementId ? updated : el)),
+        false
+      );
+      setLiveMeasure(getElementSummary(updated, isCoords) || '');
+      redrawLive();
+      return;
+    }
+
+    // 2. Перемещение выделенных объектов с умным магнитом!
+    if (moveDragRef.current) {
+      const md = moveDragRef.current;
+      const rawDx = worldPt.x - md.startWorld.x;
+      const rawDy = worldPt.y - md.startWorld.y;
+
+      if (!md.moved && Math.hypot(rawDx, rawDy) < 2 / cam.zoom) return;
+      md.moved = true;
+
+      const desiredAnchor = {
+        x: md.primaryOrigAnchor.x + rawDx,
+        y: md.primaryOrigAnchor.y + rawDy,
+      };
+      const excludeIds = new Set(md.origElements.keys());
+      const snap = findSnapPoint(desiredAnchor, md.origList, {
+        snapEnabled,
+        bg,
+        zoom: cam.zoom,
+        excludeIds,
+      });
+      snapIndicatorRef.current = snap;
+
+      const snappedDx = snap.point.x - md.primaryOrigAnchor.x;
+      const snappedDy = snap.point.y - md.primaryOrigAnchor.y;
+
+      updateCurrentPageElements(
+        (els) =>
+          els.map((el) => {
+            const orig = md.origElements.get(el.id);
+            return orig ? translateElement(orig, snappedDx, snappedDy) : el;
+          }),
+        false
+      );
+      redrawLive();
+      return;
+    }
+
+    // 3. Рамка группового выделения
+    if (marqueeRef.current) {
+      marqueeRef.current.end = worldPt;
+      redrawLive();
+      return;
+    }
 
     if (tool === 'laser') {
-      laserTrailRef.current.push({ x: basePt.x, y: basePt.y, t: performance.now() });
+      laserTrailRef.current.push({
+        x: screenPt.x,
+        y: screenPt.y,
+        t: performance.now(),
+      });
       ensureLaserLoop();
       return;
     }
 
     if (tool === 'eraser') {
-      eraseAtPoint(basePt);
+      eraseAtWorldPoint(worldPt);
       return;
     }
 
     const draft = activeDraftRef.current;
     if (!draft) return;
 
-    if ('points' in draft) {
+    const rulerSnap =
+      showRuler && (tool === 'pen' || tool === 'highlighter' || tool === 'line')
+        ? snapPointToRulerEdge(screenPt, ruler)
+        : { snapped: screenPt, onEdge: false };
+    const worldFromRuler = rulerSnap.onEdge
+      ? screenToWorld(rulerSnap.snapped, rect.width, rect.height, cam)
+      : worldPt;
+
+    if (draft.kind === 'pen' || draft.kind === 'highlighter') {
       const last = draft.points[draft.points.length - 1];
-      if (!last || Math.hypot(rawPt.x - last.x, rawPt.y - last.y) >= 2) {
-        draft.points.push(rawPt);
+      if (!last || Math.hypot(worldFromRuler.x - last.x, worldFromRuler.y - last.y) >= 2 / cam.zoom) {
+        draft.points.push(worldFromRuler);
         redrawLive();
       }
       return;
     }
 
-    draft.end = rulerSnap.onEdge ? rawPt : snapPoint(rawPt, shouldSnapShapes);
+    // Тянем геометрическую фигуру с магнитом + живой чип размеров сверху
+    const angleAnchor =
+      draft.kind === 'line' || draft.kind === 'arrow' ? draft.start : null;
+    const snap = rulerSnap.onEdge
+      ? { point: worldFromRuler, kind: 'none' as const }
+      : findSnapPoint(worldPt, elements, {
+          snapEnabled,
+          bg,
+          zoom: cam.zoom,
+          angleAnchor,
+        });
+    snapIndicatorRef.current = snap;
+
+    if (draft.kind === 'line' || draft.kind === 'arrow' || draft.kind === 'rect') {
+      draft.end = snap.point;
+    } else if (draft.kind === 'triangle') {
+      const origin = draftOriginRef.current || draft.p1;
+      draft.p1 = { x: (origin.x + snap.point.x) / 2, y: origin.y };
+      draft.p2 = { x: origin.x, y: snap.point.y };
+      draft.p3 = { x: snap.point.x, y: snap.point.y };
+    } else if (draft.kind === 'circle') {
+      draft.radius = Math.hypot(
+        snap.point.x - draft.center.x,
+        snap.point.y - draft.center.y
+      );
+    }
+
+    setLiveMeasure(getElementSummary(draft, isCoords) || '');
     redrawLive();
   }
 
-  function handlePointerLeave() {
-    if (hoverCoordRef.current) {
-      hoverCoordRef.current = null;
-      redrawLive();
+  function finishPointer(e: React.PointerEvent<HTMLCanvasElement>) {
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) {
+      pinchRef.current = null;
     }
-  }
 
-  function finishPointer() {
-    if (!pointerDownRef.current) return;
+    if (!pointerDownRef.current) {
+      if (pointersRef.current.size === 0) setIsInteracting(false);
+      return;
+    }
     pointerDownRef.current = false;
+    setIsInteracting(false);
+    setLiveMeasure('');
+    snapIndicatorRef.current = null;
+
+    if (panDragRef.current) {
+      panDragRef.current = null;
+      return;
+    }
+
+    if (handleDragRef.current) {
+      const hd = handleDragRef.current;
+      handleDragRef.current = null;
+      if (hd.moved) {
+        setPages((prev) =>
+          prev.map((page, idx) =>
+            idx === safePageIdxRef.current
+              ? {
+                  ...page,
+                  undoStack: [...page.undoStack.slice(-39), hd.origList],
+                  redoStack: [],
+                }
+              : page
+          )
+        );
+      }
+      redrawLive();
+      return;
+    }
+
+    if (moveDragRef.current) {
+      const md = moveDragRef.current;
+      moveDragRef.current = null;
+      if (md.moved) {
+        setPages((prev) =>
+          prev.map((page, idx) =>
+            idx === safePageIdxRef.current
+              ? {
+                  ...page,
+                  undoStack: [...page.undoStack.slice(-39), md.origList],
+                  redoStack: [],
+                }
+              : page
+          )
+        );
+      }
+      redrawLive();
+      return;
+    }
+
+    if (marqueeRef.current) {
+      const mq = marqueeRef.current;
+      marqueeRef.current = null;
+      const box = {
+        minX: Math.min(mq.start.x, mq.end.x),
+        minY: Math.min(mq.start.y, mq.end.y),
+        maxX: Math.max(mq.start.x, mq.end.x),
+        maxY: Math.max(mq.start.y, mq.end.y),
+      };
+      if (box.maxX - box.minX > 4 || box.maxY - box.minY > 4) {
+        const cur = pagesRef.current[safePageIdxRef.current];
+        const hits = (cur?.elements || [])
+          .filter((el) => elementIntersectsRect(el, box))
+          .map((el) => el.id);
+        setSelectedIds(hits);
+      }
+      redrawLive();
+      return;
+    }
 
     if (tool === 'eraser') {
       if (erasedDuringDragRef.current && eraseSnapshotRef.current) {
-        const snapshotBeforeErase = eraseSnapshotRef.current;
+        const snapBefore = eraseSnapshotRef.current;
         setPages((prev) =>
-          prev.map((page, idx) => {
-            if (idx !== safePageIdxRef.current) return page;
-            return {
-              ...page,
-              undoStack: [...page.undoStack.slice(-39), snapshotBeforeErase],
-              redoStack: [],
-            };
-          })
+          prev.map((page, idx) =>
+            idx === safePageIdxRef.current
+              ? {
+                  ...page,
+                  undoStack: [...page.undoStack.slice(-39), snapBefore],
+                  redoStack: [],
+                }
+              : page
+          )
         );
       }
       eraseSnapshotRef.current = null;
       erasedDuringDragRef.current = false;
+      redrawLive();
       return;
     }
 
     const draft = activeDraftRef.current;
-    if (!draft) return;
+    if (!draft) {
+      redrawLive();
+      return;
+    }
     activeDraftRef.current = null;
+    draftOriginRef.current = null;
     redrawLive();
 
+    // Игнорируем случайные микро-клики для фигур
     if (
-      'start' in draft &&
-      Math.hypot(draft.end.x - draft.start.x, draft.end.y - draft.start.y) < 3
+      (draft.kind === 'line' || draft.kind === 'arrow' || draft.kind === 'rect') &&
+      Math.hypot(draft.end.x - draft.start.x, draft.end.y - draft.start.y) < 4
+    ) {
+      return;
+    }
+    if (draft.kind === 'circle' && draft.radius < 4) return;
+    if (
+      draft.kind === 'triangle' &&
+      (Math.abs(draft.p3.x - draft.p2.x) < 6 || Math.abs(draft.p2.y - draft.p1.y) < 6)
     ) {
       return;
     }
@@ -766,15 +1595,20 @@ export default function BoardDrawOverlay({
     const ctx = offscreen.getContext('2d');
     if (!ctx) return null;
 
-    const effectiveBg = viewMode === 'glass' ? 'plain' : page.bg;
-    const isDark = effectiveBg === 'chalk';
-    const coordOrigin =
-      effectiveBg === 'coords' ? getCoordOrigin(rect.width, rect.height) : null;
+    const cam = cameraRef.current;
+    const isDark = page.bg === 'chalk';
+    const isCoords = page.bg === 'coords';
 
     ctx.scale(scale, scale);
-    drawBoardBackground(ctx, rect.width, rect.height, effectiveBg);
+    drawBoardBackground(ctx, rect.width, rect.height, page.bg, cam);
     for (const el of page.elements) {
-      drawBoardElement(ctx, el, { coordOrigin, isDark });
+      drawBoardElement(ctx, el, {
+        width: rect.width,
+        height: rect.height,
+        camera: cam,
+        isCoords,
+        isDark,
+      });
     }
 
     return new Promise((resolve) => {
@@ -866,22 +1700,28 @@ export default function BoardDrawOverlay({
     setShadeTopPct(Math.max(8, Math.min(92, pct)));
   }
 
-  const isInteractiveCanvas = viewMode !== 'glass' || tool !== 'cursor';
-  const isDarkSurface = viewMode !== 'glass' && currentPage?.bg === 'chalk';
-
-  const containerClass =
-    viewMode === 'glass'
-      ? 'fixed top-16 inset-x-0 bottom-0 z-40'
-      : viewMode === 'split'
-        ? 'fixed top-1/2 inset-x-0 bottom-0 md:top-16 md:left-auto md:right-0 md:w-1/2 z-40 border-t md:border-t-0 md:border-l border-slate-300 shadow-2xl'
-        : 'fixed top-16 inset-x-0 bottom-0 z-40';
-
+  const isDarkSurface = currentPage?.bg === 'chalk';
+  const isCoordsBg = currentPage?.bg === 'coords';
   const canUndo = (currentPage?.undoStack.length ?? 0) > 0;
   const canRedo = (currentPage?.redoStack.length ?? 0) > 0;
   const hasElements = (currentPage?.elements.length ?? 0) > 0;
+  const isCameraMoved =
+    camera.zoom !== 1 || Math.abs(camera.panX) > 2 || Math.abs(camera.panY) > 2;
+
+  const isBrushActive =
+    tool === 'pen' || tool === 'highlighter' || tool === 'laser';
+  const activeBrushMeta =
+    BRUSH_TOOLS.find((b) => b.id === (isBrushActive ? tool : lastBrushTool)) ||
+    BRUSH_TOOLS[0];
+  const ActiveBrushIcon = activeBrushMeta.Icon;
 
   const isShapeActive =
-    tool === 'line' || tool === 'arrow' || tool === 'rect' || tool === 'circle';
+    tool === 'line' ||
+    tool === 'arrow' ||
+    tool === 'rect' ||
+    tool === 'triangle' ||
+    tool === 'circle' ||
+    tool === 'point';
   const activeShapeMeta =
     SHAPE_TOOLS.find((s) => s.id === (isShapeActive ? tool : lastShapeTool)) ||
     SHAPE_TOOLS[0];
@@ -891,25 +1731,54 @@ export default function BoardDrawOverlay({
     BG_LIST.find((b) => b.id === (currentPage?.bg || 'grid')) || BG_LIST[0];
   const ActiveBgIcon = activeBgMeta.Icon;
 
-  const geoActiveCount =
-    (showRuler ? 1 : 0) +
-    (showProtractor ? 1 : 0) +
-    (showCompass ? 1 : 0) +
-    (shadeOpen ? 1 : 0);
+  // Данные для режима «Подмена дока → Инспектор выбранной фигуры»
+  const selectedElements = (currentPage?.elements || []).filter((el) =>
+    selectedIds.includes(el.id)
+  );
+  const singleSelected =
+    selectedElements.length === 1 ? selectedElements[0] : null;
+  const showInspectorDock = selectedElements.length > 0 && openPopover !== 'brush' && openPopover !== 'shapes';
 
-  const quickColors = isDarkSurface
-    ? ['#FFFFFF', '#FACC15', '#38BDF8', '#FB7185']
-    : ['#0F172A', '#2563EB', '#E11D48', '#059669'];
+  const canPinMeasure = selectedElements.some(
+    (el) =>
+      el.kind === 'line' ||
+      el.kind === 'arrow' ||
+      el.kind === 'rect' ||
+      el.kind === 'triangle' ||
+      el.kind === 'circle' ||
+      (el.kind === 'point' && isCoordsBg)
+  );
+  const isMeasurePinned = selectedElements.some((el) =>
+    el.kind === 'point'
+      ? el.showCoords !== false
+      : 'showMeasure' in el && Boolean(el.showMeasure)
+  );
+  const canFillSelected = selectedElements.some(
+    (el) => el.kind === 'rect' || el.kind === 'triangle' || el.kind === 'circle'
+  );
+  const isFillOnSelected = selectedElements.some(
+    (el) => 'filled' in el && Boolean(el.filled)
+  );
 
-  const sizeLabel = width === 3 ? 'S' : width === 6 ? 'M' : 'L';
+  const inspectorSummary = singleSelected
+    ? getElementSummary(singleSelected, isCoordsBg) || 'Выбрано: 1'
+    : `Выбрано: ${selectedElements.length}`;
+
+  // Полная доска закрывает весь экран (100% высоты поверх шапки); Сплит — половина
+  const containerClass =
+    viewMode === 'full'
+      ? 'fixed inset-0 z-50'
+      : 'fixed top-1/2 inset-x-0 bottom-0 md:top-16 md:left-auto md:right-0 md:w-1/2 z-40 border-t md:border-t-0 md:border-l border-slate-300 shadow-2xl';
+
+  const chromeFadeClass = isInteracting
+    ? 'opacity-20 pointer-events-none'
+    : 'opacity-100 pointer-events-auto';
 
   return (
     <div
       ref={containerRef}
       data-surface={isDarkSurface ? 'dark' : 'light'}
-      className={`mathboard-ui ${containerClass} ${
-        isInteractiveCanvas ? 'pointer-events-auto' : 'pointer-events-none'
-      }`}
+      className={`mathboard-ui ${containerClass} overflow-hidden`}
     >
       {/* Основной и живой холсты */}
       <canvas
@@ -920,37 +1789,41 @@ export default function BoardDrawOverlay({
         ref={liveCanvasRef}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
-        onPointerLeave={handlePointerLeave}
         onPointerUp={finishPointer}
         onPointerCancel={finishPointer}
         className={`absolute inset-0 w-full h-full touch-none ${
-          isInteractiveCanvas
-            ? tool === 'eraser'
-              ? 'cursor-cell'
-              : tool === 'laser'
-                ? 'cursor-pointer'
-                : 'cursor-crosshair'
-            : 'pointer-events-none'
+          spacePressed
+            ? 'cursor-grab active:cursor-grabbing'
+            : tool === 'select'
+              ? 'cursor-default'
+              : tool === 'eraser'
+                ? 'cursor-cell'
+                : tool === 'laser'
+                  ? 'cursor-pointer'
+                  : tool === 'text'
+                    ? 'cursor-text'
+                    : 'cursor-crosshair'
         }`}
       />
 
-      {/* Чертёжные инструменты */}
+      {/* Адаптивные Линейка и Транспортир */}
       <BoardGeoTools
         showRuler={showRuler}
         showProtractor={showProtractor}
-        showCompass={showCompass}
+        zoom={camera.zoom}
         ruler={ruler}
         onRulerChange={setRuler}
         onCloseRuler={() => setShowRuler(false)}
         onCloseProtractor={() => setShowProtractor(false)}
-        onCloseCompass={() => setShowCompass(false)}
-        onDrawCompassCircle={handleDrawCompassCircle}
       />
 
       {/* Шторка-занавес */}
       {shadeOpen && (
         <div
-          style={{ top: `${shadeTopPct}%`, backgroundColor: 'rgba(15, 23, 42, 0.96)' }}
+          style={{
+            top: `${shadeTopPct}%`,
+            backgroundColor: 'rgba(15, 23, 42, 0.96)',
+          }}
           className="absolute inset-x-0 bottom-0 z-20 backdrop-blur-md border-t-2 border-indigo-400 shadow-2xl pointer-events-auto flex flex-col"
         >
           <div
@@ -959,9 +1832,9 @@ export default function BoardDrawOverlay({
             style={{ backgroundColor: '#1E293B', color: '#F1F5F9' }}
             className="h-9 cursor-ns-resize touch-none flex items-center justify-between px-4 text-xs font-semibold select-none"
           >
-            <div className="flex items-center gap-2">
-              <IconShade className="w-4 h-4" />
-              <span>Потяните вверх или вниз, чтобы открыть шаг решения</span>
+            <div className="flex items-center gap-2 truncate">
+              <IconShade className="w-4 h-4 shrink-0" />
+              <span className="truncate">Потяните шторку вверх или вниз</span>
             </div>
             <button
               type="button"
@@ -971,7 +1844,7 @@ export default function BoardDrawOverlay({
                 setShadeOpen(false);
               }}
               style={{ backgroundColor: 'rgba(255,255,255,0.12)', color: '#FFFFFF' }}
-              className="w-6 h-6 rounded-lg flex items-center justify-center hover:opacity-80 transition"
+              className="w-6 h-6 rounded-lg flex items-center justify-center hover:opacity-80 transition shrink-0"
               title="Убрать шторку"
             >
               <IconClose className="w-3.5 h-3.5" />
@@ -986,276 +1859,204 @@ export default function BoardDrawOverlay({
         </div>
       )}
 
-      {/* Тост */}
-      {toast && (
+      {/* ЖИВОЙ ЧИП РАЗМЕРОВ (появляется только в момент рисования/ресайза) */}
+      {liveMeasure && (
         <div
           style={{ backgroundColor: '#0F172A', color: '#FFFFFF' }}
-          className="absolute top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-1.5 rounded-full text-xs font-bold shadow-xl animate-pop pointer-events-none"
+          className="absolute top-14 left-1/2 -translate-x-1/2 z-30 px-3.5 py-1 rounded-full font-mono text-xs font-extrabold shadow-lg pointer-events-none whitespace-nowrap"
+        >
+          {liveMeasure}
+        </div>
+      )}
+
+      {/* Тост */}
+      {toast && !liveMeasure && (
+        <div
+          style={{ backgroundColor: '#0F172A', color: '#FFFFFF' }}
+          className="absolute top-14 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1 rounded-full text-xs font-bold shadow-lg animate-pop pointer-events-none whitespace-nowrap"
         >
           {toast}
         </div>
       )}
 
-      {/* ВЕРХНИЕ ОСТРОВКИ: Режим + Фон + Листы | Сохранение + Выход */}
-      {!chromeHidden && (
-        <div className="absolute top-3 inset-x-3 z-30 flex items-start justify-between gap-2 pointer-events-none print:hidden select-none">
-          <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
-            <div className="mb-pill inline-flex items-center p-1 rounded-2xl border backdrop-blur-md">
-              {(
-                [
-                  { id: 'glass', label: 'Поверх', Icon: IconGlass },
-                  { id: 'split', label: 'Сплит', Icon: IconSplit },
-                  { id: 'full', label: 'Доска', Icon: IconFull },
-                ] as const
-              ).map(({ id, label, Icon }) => {
-                const active = viewMode === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    title={label}
-                    onClick={() => switchViewMode(id)}
-                    className={`h-8 px-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${
-                      active ? 'mb-btn-active' : 'mb-btn'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span className="hidden sm:inline">{label}</span>
-                  </button>
-                );
-              })}
-            </div>
+      {/* УЛЬТРА-КОМПАКТНАЯ ВЕРХНЯЯ КАПСУЛА (38px, помещается на 360px) */}
+      <div
+        className={`absolute top-2.5 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-12px)] transition-opacity duration-150 print:hidden select-none ${chromeFadeClass}`}
+      >
+        <div className="relative">
+          <div className="mb-pill h-10 p-1 rounded-2xl border backdrop-blur-md inline-flex items-center gap-0.5">
+            {/* Переключатель Доска ↔ Сплит */}
+            <button
+              type="button"
+              onClick={() => {
+                playSound('click');
+                setViewMode((m) => (m === 'full' ? 'split' : 'full'));
+                setOpenPopover('none');
+              }}
+              title={viewMode === 'full' ? 'Открыть рядом с уроком (Сплит)' : 'Развернуть на весь экран'}
+              className="mb-btn h-8 px-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
+            >
+              {viewMode === 'full' ? (
+                <IconSplit className="w-4 h-4 shrink-0" />
+              ) : (
+                <IconFull className="w-4 h-4 shrink-0" />
+              )}
+              <span className="hidden sm:inline">
+                {viewMode === 'full' ? 'Сплит' : 'Весь экран'}
+              </span>
+            </button>
 
-            {viewMode !== 'glass' && (
-              <>
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playSound('click');
-                      setOpenPopover((p) => (p === 'bg' ? 'none' : 'bg'));
-                    }}
-                    title="Фон доски"
-                    className="mb-pill h-10 px-3 rounded-2xl border backdrop-blur-md text-xs font-bold flex items-center gap-1.5 transition"
-                  >
-                    <ActiveBgIcon className="w-4 h-4 shrink-0" />
-                    <span className="hidden sm:inline">{activeBgMeta.label}</span>
-                  </button>
+            <div className="mb-divider w-px h-5 mx-0.5" />
 
-                  {openPopover === 'bg' && (
-                    <div className="mb-popover absolute left-0 top-full mt-2 w-44 p-1.5 rounded-2xl border backdrop-blur-xl space-y-0.5 z-40 animate-pop">
-                      {BG_LIST.map(({ id, label, Icon }) => (
-                        <button
-                          key={id}
-                          type="button"
-                          onClick={() => setPageBg(id)}
-                          className={`w-full px-2.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2.5 transition ${
-                            currentPage?.bg === id ? 'mb-btn-active' : 'mb-btn'
-                          }`}
-                        >
-                          <Icon className="w-4 h-4 shrink-0" />
-                          <span>{label}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="mb-pill h-10 px-1.5 rounded-2xl border backdrop-blur-md inline-flex items-center gap-0.5">
-                  <button
-                    type="button"
-                    disabled={safePageIdx === 0}
-                    onClick={() => {
-                      playSound('click');
-                      setPageIdx((i) => Math.max(0, i - 1));
-                    }}
-                    title="Предыдущий лист"
-                    className="mb-btn w-7 h-7 rounded-xl flex items-center justify-center disabled:opacity-30 transition"
-                  >
-                    <IconChevronLeft className="w-4 h-4" />
-                  </button>
-                  <span className="px-1.5 text-xs font-extrabold tabular-nums">
-                    {safePageIdx + 1}/{pages.length}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={safePageIdx >= pages.length - 1}
-                    onClick={() => {
-                      playSound('click');
-                      setPageIdx((i) => Math.min(pages.length - 1, i + 1));
-                    }}
-                    title="Следующий лист"
-                    className="mb-btn w-7 h-7 rounded-xl flex items-center justify-center disabled:opacity-30 transition"
-                  >
-                    <IconChevronRight className="w-4 h-4" />
-                  </button>
-                  {pages.length < 10 && (
-                    <button
-                      type="button"
-                      onClick={addNewPage}
-                      title="Новый лист"
-                      className="mb-btn w-7 h-7 rounded-xl flex items-center justify-center transition"
-                    >
-                      <IconPlus className="w-4 h-4" />
-                    </button>
-                  )}
-                  {pages.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={deleteCurrentPage}
-                      title="Удалить текущий лист"
-                      className="mb-btn-danger w-7 h-7 rounded-xl flex items-center justify-center transition"
-                    >
-                      <IconClose className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1.5 pointer-events-auto shrink-0">
-            <div className="mb-pill h-10 p-1 rounded-2xl border backdrop-blur-md inline-flex items-center gap-1">
+            {/* Листы */}
+            <button
+              type="button"
+              disabled={safePageIdx === 0}
+              onClick={() => {
+                playSound('click');
+                setSelectedIds([]);
+                setPageIdx((i) => Math.max(0, i - 1));
+              }}
+              title="Предыдущий лист"
+              className="mb-btn w-7 h-8 rounded-xl flex items-center justify-center disabled:opacity-30 transition"
+            >
+              <IconChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="px-0.5 text-xs font-extrabold tabular-nums">
+              {safePageIdx + 1}/{pages.length}
+            </span>
+            <button
+              type="button"
+              disabled={safePageIdx >= pages.length - 1}
+              onClick={() => {
+                playSound('click');
+                setSelectedIds([]);
+                setPageIdx((i) => Math.min(pages.length - 1, i + 1));
+              }}
+              title="Следующий лист"
+              className="mb-btn w-7 h-8 rounded-xl flex items-center justify-center disabled:opacity-30 transition"
+            >
+              <IconChevronRight className="w-4 h-4" />
+            </button>
+            {pages.length < 10 && (
               <button
                 type="button"
-                onClick={handleDownloadPng}
-                title="Скачать лист в PNG"
-                className="mb-btn h-8 px-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
+                onClick={addNewPage}
+                title="Новый лист"
+                className="mb-btn w-7 h-8 rounded-xl flex items-center justify-center transition"
               >
-                <IconDownload className="w-4 h-4" />
-                <span className="hidden lg:inline">PNG</span>
+                <IconPlus className="w-4 h-4" />
               </button>
+            )}
 
-              {isTeacher && topic && (
-                <button
-                  type="button"
-                  disabled={savingToLesson}
-                  onClick={handleSaveToLesson}
-                  title="Сохранить лист в материалы урока"
-                  className="mb-btn-save h-8 px-3 rounded-xl disabled:opacity-50 text-xs font-bold flex items-center gap-1.5 shadow-xs transition"
-                >
-                  <IconSave className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">
-                    {savingToLesson ? 'Сохраняем...' : 'В урок'}
-                  </span>
-                </button>
-              )}
+            <div className="mb-divider w-px h-5 mx-0.5" />
 
-              <div className="mb-divider w-px h-5 mx-0.5" />
+            {/* МАГНИТ — всегда под рукой */}
+            <button
+              type="button"
+              onClick={() => {
+                playSound('click');
+                setSnapEnabled((v) => !v);
+                showToast(!snapEnabled ? 'Магнит включён (сетка, углы, вершины)' : 'Магнит выключен');
+              }}
+              title="Умный магнит: сетка, вершины фигур и углы 15°"
+              className={`h-8 px-2 rounded-xl text-xs font-bold flex items-center gap-1 transition ${
+                snapEnabled ? 'mb-btn-active' : 'mb-btn'
+              }`}
+            >
+              <IconMagnet className="w-4 h-4 shrink-0" />
+              <span className="hidden md:inline">Магнит</span>
+            </button>
 
+            {/* Фон */}
+            <button
+              type="button"
+              onClick={() => {
+                playSound('click');
+                setOpenPopover((p) => (p === 'bg' ? 'none' : 'bg'));
+              }}
+              title={`Фон: ${activeBgMeta.label}`}
+              className={`w-8 h-8 rounded-xl flex items-center justify-center transition ${
+                openPopover === 'bg' ? 'mb-btn-active' : 'mb-btn'
+              }`}
+            >
+              <ActiveBgIcon className="w-4 h-4" />
+            </button>
+
+            {/* Индикатор зума (только если изменили масштаб или сдвинули) */}
+            {isCameraMoved && (
               <button
                 type="button"
                 onClick={() => {
                   playSound('click');
-                  setOpenPopover('none');
-                  setChromeHidden(true);
+                  setCamera(DEFAULT_CAMERA);
                 }}
-                title="Скрыть панели доски"
-                className="mb-btn w-8 h-8 rounded-xl flex items-center justify-center transition"
+                title="Вернуться в центр (100%)"
+                className="mb-btn h-8 px-1.5 rounded-xl font-mono text-[11px] font-extrabold tabular-nums"
               >
-                <IconEyeOff className="w-4 h-4" />
+                {Math.round(camera.zoom * 100)}%
               </button>
-
-              <button
-                type="button"
-                onClick={onExitBoard}
-                title="Выйти из режима доски"
-                className="mb-btn-danger w-8 h-8 rounded-xl flex items-center justify-center transition"
-              >
-                <IconClose className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Кнопка возврата панелей */}
-      {chromeHidden && (
-        <button
-          type="button"
-          onClick={() => {
-            playSound('click');
-            setChromeHidden(false);
-          }}
-          className="mb-pill absolute bottom-4 right-4 z-30 h-10 px-3.5 rounded-2xl border backdrop-blur-md text-xs font-bold flex items-center gap-2 pointer-events-auto transition print:hidden"
-        >
-          <IconEye className="w-4 h-4" />
-          <span>Показать панель</span>
-        </button>
-      )}
-
-      {/* НИЖНИЙ УМНЫЙ ДОК С ПОДПИСЯМИ */}
-      {!chromeHidden && (
-        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 max-w-[97vw] pointer-events-auto print:hidden select-none">
-          <div className="relative">
-            {/* POPOVER: Фигуры + Сетка + Авторазмеры */}
-            {openPopover === 'shapes' && (
-              <div className="mb-popover absolute bottom-full left-1/2 -translate-x-1/2 mb-2.5 p-2 rounded-2xl border backdrop-blur-xl flex flex-wrap sm:flex-nowrap items-center justify-center gap-1 animate-pop">
-                {SHAPE_TOOLS.map(({ id, label, Icon }) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => {
-                      playSound('click');
-                      setTool(id);
-                      setLastShapeTool(id);
-                      setOpenPopover('none');
-                    }}
-                    className={`h-9 px-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap ${
-                      tool === id ? 'mb-btn-active' : 'mb-btn'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4" />
-                    <span>{label}</span>
-                  </button>
-                ))}
-
-                <div className="mb-divider w-px h-6 mx-0.5 hidden sm:block" />
-
-                {viewMode !== 'glass' && (
-                  <button
-                    type="button"
-                    title="Прилипание вершин к узлам сетки"
-                    onClick={() => {
-                      playSound('click');
-                      setSnapToGrid((v) => !v);
-                    }}
-                    className={`h-9 px-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap ${
-                      snapToGrid ? 'mb-btn-active' : 'mb-btn'
-                    }`}
-                  >
-                    <IconMagnet className="w-4 h-4" />
-                    <span>Сетка</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  title="Автоматически подписывать длины (см), площадь и координаты на фигурах"
-                  onClick={() => {
-                    playSound('click');
-                    setShowMeasurements((v) => !v);
-                  }}
-                  className={`h-9 px-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap ${
-                    showMeasurements ? 'mb-btn-active' : 'mb-btn'
-                  }`}
-                >
-                  <span className="font-mono text-[11px] font-extrabold">см</span>
-                  <span>Размеры</span>
-                </button>
-              </div>
             )}
 
-            {/* POPOVER: Чертёжные приборы + Шторка */}
-            {openPopover === 'geo' && (
-              <div className="mb-popover absolute bottom-full left-1/2 -translate-x-1/2 mb-2.5 p-2 rounded-2xl border backdrop-blur-xl flex flex-wrap sm:flex-nowrap items-center justify-center gap-1 animate-pop">
+            {/* Меню ⋯ (приборы, задача, экспорт, очистка) */}
+            <button
+              type="button"
+              onClick={() => {
+                playSound('click');
+                setOpenPopover((p) => (p === 'more' ? 'none' : 'more'));
+              }}
+              title="Приборы, задача и сохранение"
+              className={`w-8 h-8 rounded-xl flex items-center justify-center transition ${
+                openPopover === 'more' ? 'mb-btn-active' : 'mb-btn'
+              }`}
+            >
+              <IconMore className="w-4 h-4" />
+            </button>
+
+            <div className="mb-divider w-px h-5 mx-0.5" />
+
+            {/* Единственная кнопка выхода из доски */}
+            <button
+              type="button"
+              onClick={onExitBoard}
+              title="Закрыть доску"
+              className="mb-btn-danger w-8 h-8 rounded-xl flex items-center justify-center transition"
+            >
+              <IconClose className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* POPOVER: Фон */}
+          {openPopover === 'bg' && (
+            <div className="mb-popover absolute right-12 top-full mt-2 w-44 p-1.5 rounded-2xl border backdrop-blur-xl space-y-0.5 z-40 animate-pop">
+              {BG_LIST.map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setPageBg(id)}
+                  className={`w-full px-2.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2.5 transition ${
+                    currentPage?.bg === id ? 'mb-btn-active' : 'mb-btn'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* POPOVER: Меню ⋯ */}
+          {openPopover === 'more' && (
+            <div className="mb-popover absolute right-0 top-full mt-2 w-60 p-1.5 rounded-2xl border backdrop-blur-xl space-y-0.5 z-40 animate-pop">
+              {/* Приборы */}
+              <div className="grid grid-cols-3 gap-1 p-0.5">
                 <button
                   type="button"
                   onClick={() => {
                     toggleRuler();
                     setOpenPopover('none');
                   }}
-                  className={`h-9 px-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap ${
+                  className={`h-9 rounded-xl text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 transition ${
                     showRuler ? 'mb-btn-active' : 'mb-btn'
                   }`}
                 >
@@ -1269,30 +2070,13 @@ export default function BoardDrawOverlay({
                     setShowProtractor((v) => !v);
                     setOpenPopover('none');
                   }}
-                  className={`h-9 px-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap ${
+                  className={`h-9 rounded-xl text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 transition ${
                     showProtractor ? 'mb-btn-active' : 'mb-btn'
                   }`}
                 >
                   <IconProtractor className="w-4 h-4" />
-                  <span>Транспортир</span>
+                  <span>Трансп.</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playSound('click');
-                    setShowCompass((v) => !v);
-                    setOpenPopover('none');
-                  }}
-                  className={`h-9 px-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap ${
-                    showCompass ? 'mb-btn-active' : 'mb-btn'
-                  }`}
-                >
-                  <IconCompass className="w-4 h-4" />
-                  <span>Циркуль</span>
-                </button>
-
-                <div className="mb-divider w-px h-6 mx-0.5 hidden sm:block" />
-
                 <button
                   type="button"
                   onClick={() => {
@@ -1300,7 +2084,7 @@ export default function BoardDrawOverlay({
                     setShadeOpen((v) => !v);
                     setOpenPopover('none');
                   }}
-                  className={`h-9 px-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap ${
+                  className={`h-9 rounded-xl text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 transition ${
                     shadeOpen ? 'mb-btn-active' : 'mb-btn'
                   }`}
                 >
@@ -1308,171 +2092,522 @@ export default function BoardDrawOverlay({
                   <span>Шторка</span>
                 </button>
               </div>
-            )}
 
-            {/* POPOVER: Все цвета + Толщина линии */}
-            {openPopover === 'style' && (
-              <div className="mb-popover absolute bottom-full left-1/2 -translate-x-1/2 mb-2.5 p-3 rounded-2xl border backdrop-blur-xl space-y-3 w-[280px] animate-pop">
-                <div className="flex items-center justify-between gap-1.5">
-                  {BOARD_COLORS.map((c) => {
-                    const active = color === c.value;
-                    return (
-                      <button
-                        key={c.value}
-                        type="button"
-                        title={c.label}
-                        onClick={() => {
-                          playSound('click');
-                          setColor(c.value);
-                          if (
-                            tool === 'cursor' ||
-                            tool === 'eraser' ||
-                            tool === 'laser'
-                          ) {
-                            setTool('pen');
-                          }
-                        }}
-                        className={`w-7 h-7 rounded-full border-2 transition ${
-                          active
-                            ? 'scale-115 ring-2 ring-indigo-500'
-                            : 'hover:scale-105'
-                        }`}
-                        style={{
-                          backgroundColor: c.value,
-                          borderColor: active
-                            ? '#FFFFFF'
-                            : c.value === '#FFFFFF'
-                              ? '#94A3B8'
-                              : 'rgba(148,163,184,0.5)',
-                        }}
-                      />
-                    );
-                  })}
-                </div>
+              <div className="mb-divider h-px my-1" />
 
-                <div className="flex items-center justify-between gap-2">
-                  <span className="mb-btn-muted text-[11px] font-bold">
-                    Толщина линии
-                  </span>
-                  <div className="flex items-center gap-1">
-                    {BOARD_WIDTHS.map((w) => {
-                      const active = width === w.value;
-                      return (
-                        <button
-                          key={w.value}
-                          type="button"
-                          onClick={() => {
-                            playSound('click');
-                            setWidth(w.value);
-                          }}
-                          className={`h-8 px-2.5 rounded-xl flex items-center gap-1.5 text-[11px] font-bold transition ${
-                            active ? 'mb-btn-active' : 'mb-btn'
-                          }`}
-                        >
-                          <span
-                            className="rounded-full bg-current"
-                            style={{
-                              width: Math.max(4, w.value),
-                              height: Math.max(4, w.value),
-                            }}
-                          />
-                          <span>{w.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* ЕДИНЫЙ ПАРЯЩИЙ ДОК */}
-            <div className="mb-pill p-1.5 rounded-2xl border backdrop-blur-md flex items-center gap-1">
-              {viewMode === 'glass' && (
+              {topic && (
                 <button
                   type="button"
-                  title="Клики и прокрутка урока (V)"
-                  onClick={() => {
-                    playSound('click');
-                    setTool('cursor');
-                    setOpenPopover('none');
-                  }}
-                  className={`h-12 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-1 transition ${
-                    tool === 'cursor' ? 'mb-btn-active' : 'mb-btn'
-                  }`}
+                  onClick={handleInsertLessonTask}
+                  className="mb-btn w-full px-2.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2.5 transition text-left"
                 >
-                  <IconCursor className="w-[18px] h-[18px]" />
-                  <span className="hidden md:block text-[9px] font-bold leading-none">
-                    Курсор
-                  </span>
+                  <IconNote className="w-4 h-4 shrink-0" />
+                  <span>Вставить задачу из урока</span>
                 </button>
               )}
 
               <button
                 type="button"
-                title="Ручка (P)"
+                onClick={handleDownloadPng}
+                className="mb-btn w-full px-2.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2.5 transition text-left"
+              >
+                <IconDownload className="w-4 h-4 shrink-0" />
+                <span>Скачать лист в PNG</span>
+              </button>
+
+              {isTeacher && topic && (
+                <button
+                  type="button"
+                  disabled={savingToLesson}
+                  onClick={handleSaveToLesson}
+                  className="mb-btn w-full px-2.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2.5 transition text-left disabled:opacity-50"
+                >
+                  <IconSave className="w-4 h-4 shrink-0" />
+                  <span>
+                    {savingToLesson ? 'Сохраняем...' : 'Сохранить в материалы'}
+                  </span>
+                </button>
+              )}
+
+              {canRedo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleRedo();
+                    setOpenPopover('none');
+                  }}
+                  className="mb-btn w-full sm:hidden px-2.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2.5 transition text-left"
+                >
+                  <IconRedo className="w-4 h-4 shrink-0" />
+                  <span>Вернуть (Redo)</span>
+                </button>
+              )}
+
+              <div className="mb-divider h-px my-1" />
+
+              {pages.length > 1 && (
+                <button
+                  type="button"
+                  onClick={deleteCurrentPage}
+                  className="mb-btn-danger w-full px-2.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2.5 transition text-left"
+                >
+                  <IconClose className="w-4 h-4 shrink-0" />
+                  <span>Удалить текущий лист</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={!hasElements}
+                onClick={handleClearPage}
+                className="mb-btn-danger w-full px-2.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2.5 disabled:opacity-35 transition text-left"
+              >
+                <IconTrash className="w-4 h-4 shrink-0" />
+                <span>
+                  {confirmClear ? 'Нажми ещё раз — очистить!' : 'Очистить лист'}
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* МОДАЛКА ТЕКСТА И ФОРМУЛ (с поддержкой настоящих дробей 3/4) */}
+      {textModal && (
+        <div
+          onClick={() => setTextModal(null)}
+          className="absolute inset-0 z-40 bg-slate-900/35 backdrop-blur-[1px] flex items-center justify-center p-3 pointer-events-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="mb-popover w-full max-w-md rounded-2xl border p-4 space-y-3 animate-pop"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-extrabold uppercase tracking-wide">
+                  {textModal.mode === 'edit' ? '✏️ Изменить запись' : 'T Текст и формула'}
+                </div>
+                <div className="mb-btn-muted text-[10px] font-semibold">
+                  Дроби вроде 3/4 рисуются с горизонтальной чертой
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTextModal(null)}
+                className="mb-btn w-7 h-7 rounded-lg flex items-center justify-center"
+              >
+                <IconClose className="w-4 h-4" />
+              </button>
+            </div>
+
+            <textarea
+              autoFocus
+              rows={3}
+              value={textModal.text}
+              onChange={(e) =>
+                setTextModal((prev) =>
+                  prev ? { ...prev, text: e.target.value } : null
+                )
+              }
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                  e.preventDefault();
+                  handleSaveTextModal();
+                }
+              }}
+              placeholder="Например: 3/4 + 1/2 = 1 1/4"
+              style={{
+                backgroundColor: isDarkSurface ? '#0A221B' : '#F8FAFC',
+                color: isDarkSurface ? '#F8FAFC' : '#0F172A',
+                borderColor: isDarkSurface ? 'rgba(255,255,255,0.2)' : '#CBD5E1',
+              }}
+              className="w-full p-3 text-sm font-mono font-bold rounded-xl border focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+
+            <div className="flex flex-wrap gap-1">
+              {MATH_QUICK_SYMBOLS.map((sym) => (
+                <button
+                  key={sym}
+                  type="button"
+                  onClick={() => {
+                    playSound('click');
+                    setTextModal((prev) =>
+                      prev ? { ...prev, text: prev.text + sym } : null
+                    );
+                  }}
+                  className="mb-btn h-7 min-w-[28px] px-1.5 rounded-lg border border-current/15 font-mono text-xs font-extrabold"
+                >
+                  {sym}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex items-center gap-1">
+                {([16, 22, 30] as const).map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() =>
+                      setTextModal((prev) =>
+                        prev ? { ...prev, fontSize: sz } : null
+                      )
+                    }
+                    className={`h-8 px-2.5 rounded-lg text-xs font-extrabold transition ${
+                      textModal.fontSize === sz ? 'mb-btn-active' : 'mb-btn'
+                    }`}
+                  >
+                    {sz === 16 ? 'S' : sz === 22 ? 'M' : 'L'}
+                  </button>
+                ))}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTextModal((prev) =>
+                      prev ? { ...prev, isCard: !prev.isCard } : null
+                    )
+                  }
+                  className={`h-8 px-2.5 rounded-lg text-xs font-bold transition ${
+                    textModal.isCard ? 'mb-btn-active' : 'mb-btn'
+                  }`}
+                >
+                  📌 Стикер
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleSaveTextModal}
+                className="mb-btn-save h-8 px-4 rounded-xl text-xs font-extrabold transition"
+              >
+                ✓ Поставить
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* НИЖНИЙ ДОК (СТРОГО ОДИН ЭТАЖ: либо 6 инструментов, либо Инспектор выбранной фигуры) */}
+      <div
+        className={`absolute bottom-3 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-12px)] transition-opacity duration-150 print:hidden select-none ${chromeFadeClass}`}
+      >
+        <div className="relative flex flex-col items-center">
+          {/* POPOVER: Перекраска выбранных объектов */}
+          {openPopover === 'selColor' && showInspectorDock && (
+            <div className="mb-popover absolute bottom-full left-1/2 -translate-x-1/2 mb-2 p-2.5 rounded-2xl border backdrop-blur-xl flex items-center gap-2 animate-pop">
+              {BOARD_COLORS.map((c) => (
+                <button
+                  key={c.value}
+                  type="button"
+                  title={c.label}
+                  onClick={() => handleRecolorSelected(c.value)}
+                  className="w-7 h-7 rounded-full border-2 hover:scale-110 transition"
+                  style={{
+                    backgroundColor: c.value,
+                    borderColor:
+                      c.value === '#FFFFFF' ? '#94A3B8' : 'rgba(148,163,184,0.5)',
+                  }}
+                />
+              ))}
+            </div>
+          )}
+
+          {/* POPOVER: Кисть (Ручка / Маркер / Лазер + Цвет + Толщина) */}
+          {openPopover === 'brush' && (
+            <div className="mb-popover absolute bottom-full left-1/2 -translate-x-1/2 mb-2.5 p-3 rounded-2xl border backdrop-blur-xl space-y-3 w-[min(300px,calc(100vw-24px))] animate-pop">
+              <div className="grid grid-cols-3 gap-1">
+                {BRUSH_TOOLS.map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      playSound('click');
+                      setTool(id);
+                      setLastBrushTool(id);
+                    }}
+                    className={`h-9 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                      tool === id ? 'mb-btn-active' : 'mb-btn'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-between gap-1">
+                {BOARD_COLORS.map((c) => {
+                  const active = color === c.value;
+                  return (
+                    <button
+                      key={c.value}
+                      type="button"
+                      title={c.label}
+                      onClick={() => {
+                        playSound('click');
+                        setColor(c.value);
+                        if (!isBrushActive) setTool(lastBrushTool);
+                      }}
+                      className={`w-7 h-7 rounded-full border-2 transition ${
+                        active
+                          ? 'scale-115 ring-2 ring-indigo-500'
+                          : 'hover:scale-105'
+                      }`}
+                      style={{
+                        backgroundColor: c.value,
+                        borderColor: active
+                          ? '#FFFFFF'
+                          : c.value === '#FFFFFF'
+                            ? '#94A3B8'
+                            : 'rgba(148,163,184,0.5)',
+                      }}
+                    />
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="mb-btn-muted text-[11px] font-bold">
+                  Толщина
+                </span>
+                <div className="flex items-center gap-1">
+                  {BOARD_WIDTHS.map((w) => (
+                    <button
+                      key={w.value}
+                      type="button"
+                      onClick={() => {
+                        playSound('click');
+                        setWidth(w.value);
+                      }}
+                      className={`h-8 px-2.5 rounded-xl flex items-center gap-1.5 text-[11px] font-bold transition ${
+                        width === w.value ? 'mb-btn-active' : 'mb-btn'
+                      }`}
+                    >
+                      <span
+                        className="rounded-full bg-current"
+                        style={{
+                          width: Math.max(4, w.value),
+                          height: Math.max(4, w.value),
+                        }}
+                      />
+                      <span>{w.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* POPOVER: Фигуры (6 инструментов + Заливка) */}
+          {openPopover === 'shapes' && (
+            <div className="mb-popover absolute bottom-full left-1/2 -translate-x-1/2 mb-2.5 p-2.5 rounded-2xl border backdrop-blur-xl space-y-2 w-[min(320px,calc(100vw-24px))] animate-pop">
+              <div className="grid grid-cols-3 gap-1">
+                {SHAPE_TOOLS.map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      playSound('click');
+                      setTool(id);
+                      setLastShapeTool(id);
+                      setOpenPopover('none');
+                    }}
+                    className={`h-9 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                      tool === id ? 'mb-btn-active' : 'mb-btn'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{label}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="mb-divider h-px" />
+
+              <button
+                type="button"
                 onClick={() => {
                   playSound('click');
-                  setTool('pen');
-                  setOpenPopover('none');
+                  setFillShapes((v) => !v);
                 }}
-                className={`relative h-12 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-1 transition ${
-                  tool === 'pen' ? 'mb-btn-active' : 'mb-btn'
+                className={`w-full h-8 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                  fillShapes ? 'mb-btn-active' : 'mb-btn'
                 }`}
               >
-                <IconPen className="w-[18px] h-[18px]" />
-                <span className="hidden md:block text-[9px] font-bold leading-none">
-                  Ручка
-                </span>
+                <IconFill className="w-4 h-4" />
+                <span>{fillShapes ? 'Заливка фигур: ВКЛ' : 'Заливка фигур: ВЫКЛ'}</span>
+              </button>
+            </div>
+          )}
+
+          {/* ПОДМЕНА ДОКА: ИНСПЕКТОР ВЫДЕЛЕННОЙ ФИГУРЫ vs 6 ИНСТРУМЕНТОВ */}
+          {showInspectorDock ? (
+            <div className="mb-pill h-12 px-1.5 rounded-2xl border backdrop-blur-md flex items-center gap-1 max-w-[calc(100vw-12px)] animate-pop">
+              <span className="px-2 font-mono text-[11px] sm:text-xs font-extrabold truncate max-w-[140px] sm:max-w-[260px]">
+                {inspectorSummary}
+              </span>
+
+              <div className="mb-divider w-px h-6 shrink-0" />
+
+              {canPinMeasure && (
+                <button
+                  type="button"
+                  onClick={handleToggleMeasureSelected}
+                  title={
+                    isMeasurePinned
+                      ? 'Убрать подпись размеров с холста'
+                      : 'Закрепить размеры сторон на холсте'
+                  }
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition ${
+                    isMeasurePinned ? 'mb-btn-active' : 'mb-btn'
+                  }`}
+                >
+                  <IconPin className="w-4 h-4" />
+                </button>
+              )}
+
+              {canFillSelected && (
+                <button
+                  type="button"
+                  onClick={handleToggleFillSelected}
+                  title="Включить/выключить заливку"
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition ${
+                    isFillOnSelected ? 'mb-btn-active' : 'mb-btn'
+                  }`}
+                >
+                  <IconFill className="w-4 h-4" />
+                </button>
+              )}
+
+              {singleSelected?.kind === 'text' && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTextModal({
+                      mode: 'edit',
+                      elementId: singleSelected.id,
+                      pos: singleSelected.pos,
+                      text: singleSelected.text,
+                      fontSize: singleSelected.fontSize,
+                      isCard: Boolean(singleSelected.isCard),
+                    })
+                  }
+                  title="Редактировать текст"
+                  className="mb-btn w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                >
+                  <IconText className="w-4 h-4" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  setOpenPopover((p) => (p === 'selColor' ? 'none' : 'selColor'))
+                }
+                title="Изменить цвет"
+                className="mb-btn w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+              >
                 <span
-                  className="w-3.5 h-[3px] rounded-full md:hidden"
-                  style={{ backgroundColor: color }}
+                  className="w-5 h-5 rounded-full border-2 border-slate-400/60"
+                  style={{
+                    backgroundColor: singleSelected?.color || color,
+                  }}
                 />
               </button>
 
               <button
                 type="button"
-                title="Выделитель (H)"
-                onClick={() => {
-                  playSound('click');
-                  setTool('highlighter');
-                  setOpenPopover('none');
-                }}
-                className={`h-12 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-1 transition ${
-                  tool === 'highlighter' ? 'mb-btn-active' : 'mb-btn'
-                }`}
+                onClick={handleDuplicateSelected}
+                title="Дублировать (Ctrl+D)"
+                className="mb-btn w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
               >
-                <IconHighlighter className="w-[18px] h-[18px]" />
-                <span className="hidden md:block text-[9px] font-bold leading-none">
-                  Маркер
-                </span>
+                <IconCopy className="w-4 h-4" />
               </button>
 
               <button
                 type="button"
-                title="Лазерная указка (L)"
-                onClick={() => {
-                  playSound('click');
-                  setTool('laser');
-                  setOpenPopover('none');
-                }}
-                className={`h-12 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-1 transition ${
-                  tool === 'laser' ? 'mb-btn-active' : 'mb-btn'
-                }`}
+                onClick={handleDeleteSelected}
+                title="Удалить (Del)"
+                className="mb-btn-danger w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
               >
-                <IconLaser className="w-[18px] h-[18px]" />
-                <span className="hidden md:block text-[9px] font-bold leading-none">
-                  Лазер
-                </span>
+                <IconTrash className="w-4 h-4" />
               </button>
 
               <button
                 type="button"
-                title="Фигуры и авто-размеры"
+                onClick={() => {
+                  setSelectedIds([]);
+                  setOpenPopover('none');
+                }}
+                title="Снять выделение"
+                className="mb-btn w-8 h-9 rounded-xl flex items-center justify-center shrink-0"
+              >
+                <IconClose className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <div className="mb-pill p-1 sm:p-1.5 rounded-2xl border backdrop-blur-md flex items-center gap-0.5 sm:gap-1">
+              {/* 1. Выбор / Перемещение / Ручки вершин */}
+              <button
+                type="button"
+                title="Выбор, перенос с магнитом и изменение углов (V)"
+                onClick={() => {
+                  playSound('click');
+                  setTool('select');
+                  setOpenPopover('none');
+                }}
+                className={`h-11 w-11 sm:w-auto sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition ${
+                  tool === 'select' ? 'mb-btn-active' : 'mb-btn'
+                }`}
+              >
+                <IconCursor className="w-[18px] h-[18px]" />
+                <span className="hidden md:block text-[9px] font-bold leading-none">
+                  Выбор
+                </span>
+              </button>
+
+              {/* 2. Объединённая кисть */}
+              <button
+                type="button"
+                title={`${activeBrushMeta.label} — нажми ещё раз для цвета и толщины (P)`}
+                onClick={() => {
+                  playSound('click');
+                  if (!isBrushActive) {
+                    setTool(lastBrushTool);
+                    setOpenPopover('none');
+                  } else {
+                    setOpenPopover((p) => (p === 'brush' ? 'none' : 'brush'));
+                  }
+                }}
+                className={`relative h-11 w-11 sm:w-auto sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition ${
+                  isBrushActive || openPopover === 'brush'
+                    ? 'mb-btn-active'
+                    : 'mb-btn'
+                }`}
+              >
+                <ActiveBrushIcon className="w-[18px] h-[18px]" />
+                <span className="hidden md:block text-[9px] font-bold leading-none">
+                  {activeBrushMeta.label}
+                </span>
+                <span
+                  className="w-4 h-[3px] rounded-full"
+                  style={{
+                    backgroundColor:
+                      isBrushActive && color === '#4F46E5' ? '#FFFFFF' : color,
+                  }}
+                />
+              </button>
+
+              {/* 3. Геометрические фигуры + Точка */}
+              <button
+                type="button"
+                title="Фигуры и Точка A"
                 onClick={() => {
                   playSound('click');
                   setOpenPopover((p) => (p === 'shapes' ? 'none' : 'shapes'));
                 }}
-                className={`relative h-12 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-1 transition ${
+                className={`h-11 w-11 sm:w-auto sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition ${
                   isShapeActive || openPopover === 'shapes'
                     ? 'mb-btn-active'
                     : 'mb-btn'
@@ -1484,6 +2619,26 @@ export default function BoardDrawOverlay({
                 </span>
               </button>
 
+              {/* 4. Текст и формулы */}
+              <button
+                type="button"
+                title="Текст и формулы с дробями (T)"
+                onClick={() => {
+                  playSound('click');
+                  setTool('text');
+                  setOpenPopover('none');
+                }}
+                className={`h-11 w-11 sm:w-auto sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition ${
+                  tool === 'text' ? 'mb-btn-active' : 'mb-btn'
+                }`}
+              >
+                <IconText className="w-[18px] h-[18px]" />
+                <span className="hidden md:block text-[9px] font-bold leading-none">
+                  Текст
+                </span>
+              </button>
+
+              {/* 5. Ластик */}
               <button
                 type="button"
                 title="Ластик (E)"
@@ -1492,7 +2647,7 @@ export default function BoardDrawOverlay({
                   setTool('eraser');
                   setOpenPopover('none');
                 }}
-                className={`h-12 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-1 transition ${
+                className={`h-11 w-11 sm:w-auto sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition ${
                   tool === 'eraser' ? 'mb-btn-active' : 'mb-btn'
                 }`}
               >
@@ -1502,103 +2657,17 @@ export default function BoardDrawOverlay({
                 </span>
               </button>
 
-              <div className="mb-divider w-px h-7 mx-0.5" />
+              <div className="mb-divider w-px h-6 mx-0.5" />
 
-              <button
-                type="button"
-                title="Линейка, транспортир, циркуль и шторка"
-                onClick={() => {
-                  playSound('click');
-                  setOpenPopover((p) => (p === 'geo' ? 'none' : 'geo'));
-                }}
-                className={`relative h-12 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-1 transition ${
-                  openPopover === 'geo' || geoActiveCount > 0
-                    ? 'mb-btn-active'
-                    : 'mb-btn'
-                }`}
-              >
-                <IconRuler className="w-[18px] h-[18px]" />
-                <span className="hidden md:block text-[9px] font-bold leading-none">
-                  Приборы
-                </span>
-                {geoActiveCount > 0 && openPopover !== 'geo' && (
-                  <span
-                    style={{ backgroundColor: '#F59E0B', color: '#0F172A' }}
-                    className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full text-[9px] font-extrabold flex items-center justify-center"
-                  >
-                    {geoActiveCount}
-                  </span>
-                )}
-              </button>
-
-              <div className="mb-divider w-px h-7 mx-0.5" />
-
-              <div className="hidden sm:flex items-center gap-1.5 px-1">
-                {quickColors.map((c) => {
-                  const active = color === c;
-                  return (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => {
-                        playSound('click');
-                        setColor(c);
-                        if (
-                          tool === 'cursor' ||
-                          tool === 'eraser' ||
-                          tool === 'laser'
-                        ) {
-                          setTool('pen');
-                        }
-                      }}
-                      className={`w-6 h-6 rounded-full border-2 transition ${
-                        active ? 'scale-115 ring-2 ring-indigo-500' : 'hover:scale-105'
-                      }`}
-                      style={{
-                        backgroundColor: c,
-                        borderColor: active
-                          ? '#FFFFFF'
-                          : c === '#FFFFFF'
-                            ? '#94A3B8'
-                            : 'rgba(148,163,184,0.55)',
-                      }}
-                    />
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                title="Все цвета и толщина линии"
-                onClick={() => {
-                  playSound('click');
-                  setOpenPopover((p) => (p === 'style' ? 'none' : 'style'));
-                }}
-                className={`h-12 px-2.5 rounded-xl flex items-center gap-1.5 text-xs font-extrabold transition ${
-                  openPopover === 'style' ? 'mb-btn-active' : 'mb-btn'
-                }`}
-              >
-                <span
-                  className="rounded-full transition-all border border-black/15"
-                  style={{
-                    backgroundColor: openPopover === 'style' ? 'currentColor' : color,
-                    width: width === 3 ? 7 : width === 6 ? 11 : 15,
-                    height: width === 3 ? 7 : width === 6 ? 11 : 15,
-                  }}
-                />
-                <span className="tabular-nums">{sizeLabel}</span>
-              </button>
-
-              <div className="mb-divider w-px h-7 mx-0.5" />
-
+              {/* 6. Отмена (+ Вернуть на широких экранах) */}
               <button
                 type="button"
                 disabled={!canUndo}
                 onClick={handleUndo}
                 title="Отменить (Ctrl+Z)"
-                className="mb-btn w-9 h-10 rounded-xl flex items-center justify-center disabled:opacity-30 transition"
+                className="mb-btn w-10 h-11 rounded-xl flex items-center justify-center disabled:opacity-30 transition"
               >
-                <IconUndo className="w-[17px] h-[17px]" />
+                <IconUndo className="w-[18px] h-[18px]" />
               </button>
 
               <button
@@ -1606,24 +2675,14 @@ export default function BoardDrawOverlay({
                 disabled={!canRedo}
                 onClick={handleRedo}
                 title="Вернуть (Ctrl+Y)"
-                className="mb-btn hidden sm:flex w-9 h-10 rounded-xl items-center justify-center disabled:opacity-30 transition"
+                className="mb-btn hidden sm:flex w-10 h-11 rounded-xl items-center justify-center disabled:opacity-30 transition"
               >
-                <IconRedo className="w-[17px] h-[17px]" />
-              </button>
-
-              <button
-                type="button"
-                disabled={!hasElements}
-                onClick={handleClearPage}
-                title="Очистить текущий лист"
-                className="mb-btn-danger w-9 h-10 rounded-xl flex items-center justify-center disabled:opacity-30 transition"
-              >
-                <IconTrash className="w-[17px] h-[17px]" />
+                <IconRedo className="w-[18px] h-[18px]" />
               </button>
             </div>
-          </div>
+          )}
         </div>
-      )}
+      </div>
     </div>
   );
 }

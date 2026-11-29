@@ -16,6 +16,7 @@ const MAIN_LINKS = [
   { href: '/today', label: 'Сегодня', shortLabel: 'Сегодня', icon: '🏠' },
   { href: '/courses', label: 'Карта тем', shortLabel: 'Карта', icon: '🗺️' },
   { href: '/simulators', label: 'Тренажёры', shortLabel: 'Игры', icon: '🎮' },
+  { href: '/arena', label: 'Арена', shortLabel: 'Арена', icon: '⚔️' },
 ];
 
 export default function AppNav({ profile }: Props) {
@@ -79,7 +80,7 @@ export default function AppNav({ profile }: Props) {
             </div>
           </Link>
 
-          {/* 3 главные вкладки (ПК / планшет) */}
+          {/* 4 главные вкладки (ПК / планшет) */}
           <nav className="hidden md:flex items-center gap-1 p-1.5 bg-slate-100/90 rounded-2xl border border-slate-200/70">
             {MAIN_LINKS.map((item) => {
               const active =
@@ -90,7 +91,7 @@ export default function AppNav({ profile }: Props) {
                   key={item.href}
                   href={item.href}
                   onClick={() => playSound('click')}
-                  className={`px-4 py-1.5 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 ${
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 ${
                     active
                       ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -122,7 +123,7 @@ export default function AppNav({ profile }: Props) {
                 </button>
 
                 {teacherMenuOpen && (
-                  <div className="absolute right-0 mt-2 w-56 bg-white rounded-2xl border border-slate-200 shadow-xl p-1.5 space-y-1 z-50 animate-pop">
+                  <div className="theme-popover absolute right-0 mt-2 w-56 bg-white rounded-2xl border border-slate-200 shadow-xl p-1.5 space-y-1 z-50 animate-pop">
                     <Link
                       href="/teacher/journal"
                       onClick={() => setTeacherMenuOpen(false)}
@@ -196,9 +197,9 @@ export default function AppNav({ profile }: Props) {
         </div>
       </header>
 
-      {/* Эргономичная нижняя мобильная навигация под большой палец */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 pt-1.5 pb-2 shadow-lg">
-        <div className={`grid gap-1.5 ${isTeacher ? 'grid-cols-4' : 'grid-cols-3'}`}>
+      {/* Эргономичная нижняя мобильная навигация */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-1.5 pt-1.5 pb-2 shadow-lg">
+        <div className={`grid gap-1 ${isTeacher ? 'grid-cols-5' : 'grid-cols-4'}`}>
           {MAIN_LINKS.map((item) => {
             const active =
               pathname === item.href ||
@@ -208,28 +209,28 @@ export default function AppNav({ profile }: Props) {
                 key={item.href}
                 href={item.href}
                 onClick={() => playSound('click')}
-                className={`py-2 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-extrabold transition ${
+                className={`py-2 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-extrabold transition ${
                   active
                     ? 'bg-indigo-600 text-white shadow-xs'
                     : 'text-slate-500 hover:bg-slate-100'
                 }`}
               >
                 <span className="text-lg leading-none">{item.icon}</span>
-                <span>{item.shortLabel}</span>
+                <span className="truncate">{item.shortLabel}</span>
               </Link>
             );
           })}
           {isTeacher && (
             <Link
               href="/teacher/journal"
-              className={`py-2 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-extrabold transition ${
+              className={`py-2 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-extrabold transition ${
                 pathname.startsWith('/teacher')
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'text-slate-500 hover:bg-slate-100'
               }`}
             >
               <span className="text-lg leading-none">📊</span>
-              <span>Журнал</span>
+              <span className="truncate">Журнал</span>
             </Link>
           )}
         </div>
