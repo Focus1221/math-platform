@@ -6,7 +6,7 @@ import { GRID_STEP, type Point } from './boardTypes';
 export interface RulerState {
   x: number;
   y: number;
-  angle: number; // градусы
+  angle: number;
   length: number;
 }
 
@@ -34,12 +34,9 @@ interface Props {
   onDrawCompassCircle: (center: Point, radius: number) => void;
 }
 
-const RULER_HEIGHT = 54;
-const PROTRACTOR_R = 128;
+const RULER_HEIGHT = 56;
+const PROTRACTOR_R = 132;
 
-/**
- * Если точка близко к верхнему краю линейки — проецирует её ровно на кромку.
- */
 export function snapPointToRulerEdge(
   pt: Point,
   ruler: RulerState,
@@ -206,7 +203,7 @@ export default function BoardGeoTools({
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
     >
-      {/* 1. ИНТЕРАКТИВНАЯ ЛИНЕЙКА */}
+      {/* 1. ЛИНЕЙКА */}
       {showRuler && (
         <div
           style={{
@@ -216,6 +213,8 @@ export default function BoardGeoTools({
             height: RULER_HEIGHT,
             transform: `rotate(${ruler.angle}deg)`,
             transformOrigin: '0 0',
+            backgroundColor: 'rgba(254, 243, 199, 0.92)',
+            borderColor: '#D97706',
           }}
           onPointerDown={(e) => {
             e.stopPropagation();
@@ -230,20 +229,18 @@ export default function BoardGeoTools({
               startPointerAngle: 0,
             };
           }}
-          className="absolute pointer-events-auto cursor-move rounded-b-xl border-2 border-amber-500/80 bg-amber-100/85 backdrop-blur-xs shadow-lg touch-none"
+          className="absolute pointer-events-auto cursor-move rounded-b-xl border-2 backdrop-blur-xs shadow-lg touch-none"
         >
-          {/* Шкала сантиметров вдоль верхнего края */}
           <svg
             width={ruler.length}
             height={RULER_HEIGHT}
             className="block pointer-events-none"
           >
-            {/* Подсветка рабочей кромки для рисования */}
             <line
               x1={0}
-              y1={1}
+              y1={1.5}
               x2={ruler.length}
-              y2={1}
+              y2={1.5}
               stroke="#EA580C"
               strokeWidth={3}
             />
@@ -277,10 +274,12 @@ export default function BoardGeoTools({
             })}
           </svg>
 
-          {/* Индикатор угла и подсказка */}
-          <div className="absolute bottom-1 left-2 flex items-center gap-1.5 text-[10px] font-extrabold text-amber-900 pointer-events-none">
-            <span>📏 {ruler.angle}°</span>
-            <span className="opacity-65">· веди ручкой по верхнему краю</span>
+          <div
+            style={{ color: '#78350F' }}
+            className="absolute bottom-1 left-2.5 flex items-center gap-1.5 text-[10px] font-extrabold pointer-events-none"
+          >
+            <span>{ruler.angle}°</span>
+            <span style={{ opacity: 0.7 }}>· ведите ручкой по оранжевому краю</span>
           </div>
 
           <button
@@ -291,12 +290,12 @@ export default function BoardGeoTools({
               onCloseRuler();
             }}
             title="Убрать линейку"
-            className="absolute bottom-1 right-9 w-5 h-5 rounded-md bg-amber-200/90 hover:bg-rose-500 hover:text-white text-amber-900 text-[10px] font-extrabold flex items-center justify-center"
+            style={{ backgroundColor: '#FDE68A', color: '#78350F' }}
+            className="absolute bottom-1 right-9 w-5 h-5 rounded-md hover:opacity-80 text-[10px] font-extrabold flex items-center justify-center"
           >
             ✕
           </button>
 
-          {/* Ручка вращения справа */}
           <div
             onPointerDown={(e) => {
               e.stopPropagation();
@@ -316,15 +315,16 @@ export default function BoardGeoTools({
                 ),
               };
             }}
-            title="Потяни, чтобы повернуть линейку"
-            className="absolute -right-3 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-amber-500 hover:bg-amber-600 text-white shadow-md border-2 border-white flex items-center justify-center text-xs font-extrabold cursor-grab active:cursor-grabbing"
+            title="Потяните, чтобы повернуть линейку"
+            style={{ backgroundColor: '#D97706', color: '#FFFFFF' }}
+            className="absolute -right-3.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full shadow-md border-2 border-white flex items-center justify-center text-xs font-extrabold cursor-grab active:cursor-grabbing"
           >
             ↻
           </div>
         </div>
       )}
 
-      {/* 2. ИНТЕРАКТИВНЫЙ ТРАНСПОРТИР */}
+      {/* 2. ТРАНСПОРТИР */}
       {showProtractor && (
         <div
           style={{
@@ -358,7 +358,7 @@ export default function BoardGeoTools({
           >
             <path
               d={`M 4 ${PROTRACTOR_R} A ${PROTRACTOR_R - 4} ${PROTRACTOR_R - 4} 0 0 1 ${PROTRACTOR_R * 2 - 4} ${PROTRACTOR_R} L ${PROTRACTOR_R * 2 - 4} ${PROTRACTOR_R + 14} L 4 ${PROTRACTOR_R + 14} Z`}
-              fill="rgba(224, 242, 254, 0.78)"
+              fill="rgba(224, 242, 254, 0.84)"
               stroke="#0284C7"
               strokeWidth={2}
             />
@@ -413,12 +413,12 @@ export default function BoardGeoTools({
               onCloseProtractor();
             }}
             title="Убрать транспортир"
-            className="absolute bottom-3 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-sky-600 hover:bg-rose-500 text-white text-[10px] font-extrabold"
+            style={{ backgroundColor: '#0284C7', color: '#FFFFFF' }}
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md text-[10px] font-extrabold"
           >
             ✕
           </button>
 
-          {/* Ручка вращения */}
           <div
             onPointerDown={(e) => {
               e.stopPropagation();
@@ -439,14 +439,15 @@ export default function BoardGeoTools({
               };
             }}
             title="Повернуть транспортир"
-            className="absolute -right-2.5 bottom-3 w-7 h-7 rounded-full bg-sky-600 hover:bg-sky-700 text-white shadow-md border-2 border-white flex items-center justify-center text-xs font-extrabold cursor-grab active:cursor-grabbing"
+            style={{ backgroundColor: '#0284C7', color: '#FFFFFF' }}
+            className="absolute -right-2.5 bottom-3 w-7 h-7 rounded-full shadow-md border-2 border-white flex items-center justify-center text-xs font-extrabold cursor-grab active:cursor-grabbing"
           >
             ↻
           </div>
         </div>
       )}
 
-      {/* 3. ИНТЕРАКТИВНЫЙ ЦИРКУЛЬ */}
+      {/* 3. ЦИРКУЛЬ */}
       {showCompass && (
         <div
           style={{
@@ -457,7 +458,6 @@ export default function BoardGeoTools({
           }}
           className="absolute pointer-events-none"
         >
-          {/* Пунктирный предпросмотр будущей окружности */}
           <svg
             width={(compass.radius + 16) * 2}
             height={(compass.radius + 16) * 2}
@@ -467,8 +467,8 @@ export default function BoardGeoTools({
               cx={compass.radius + 16}
               cy={compass.radius + 16}
               r={compass.radius}
-              fill="rgba(99, 102, 241, 0.06)"
-              stroke="#6366F1"
+              fill="rgba(79, 70, 229, 0.06)"
+              stroke="#4F46E5"
               strokeWidth={1.8}
               strokeDasharray="6 5"
             />
@@ -482,11 +482,12 @@ export default function BoardGeoTools({
             />
           </svg>
 
-          {/* Игла-центр (перетаскивание всего циркуля) */}
           <div
             style={{
               left: compass.radius + 16 - 14,
               top: compass.radius + 16 - 14,
+              backgroundColor: '#4F46E5',
+              color: '#FFFFFF',
             }}
             onPointerDown={(e) => {
               e.stopPropagation();
@@ -501,17 +502,18 @@ export default function BoardGeoTools({
                 startPointerAngle: 0,
               };
             }}
-            title="Переместить центр (иглу) циркуля"
-            className="absolute w-7 h-7 rounded-full bg-indigo-600 text-white border-2 border-white shadow-md flex items-center justify-center text-xs font-extrabold pointer-events-auto cursor-move touch-none"
+            title="Переместить центр циркуля"
+            className="absolute w-7 h-7 rounded-full border-2 border-white shadow-md flex items-center justify-center text-xs font-extrabold pointer-events-auto cursor-move touch-none"
           >
             ✚
           </div>
 
-          {/* Ручка радиуса справа */}
           <div
             style={{
               left: compass.radius * 2 + 16 - 14,
               top: compass.radius + 16 - 14,
+              backgroundColor: '#059669',
+              color: '#FFFFFF',
             }}
             onPointerDown={(e) => {
               e.stopPropagation();
@@ -526,21 +528,22 @@ export default function BoardGeoTools({
                 startPointerAngle: 0,
               };
             }}
-            title="Потяни, чтобы изменить радиус"
-            className="absolute w-7 h-7 rounded-full bg-emerald-600 text-white border-2 border-white shadow-md flex items-center justify-center text-xs font-extrabold pointer-events-auto cursor-ew-resize touch-none"
+            title="Изменить радиус"
+            className="absolute w-7 h-7 rounded-full border-2 border-white shadow-md flex items-center justify-center text-xs font-extrabold pointer-events-auto cursor-ew-resize touch-none"
           >
             ↔
           </div>
 
-          {/* Мини-панель действий циркуля */}
           <div
             style={{
               left: compass.radius + 16,
-              top: compass.radius + 16 + 22,
+              top: compass.radius + 16 + 24,
+              backgroundColor: '#0F172A',
+              color: '#FFFFFF',
             }}
-            className="absolute -translate-x-1/2 pointer-events-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900/90 text-white shadow-xl border border-slate-700 whitespace-nowrap"
+            className="absolute -translate-x-1/2 pointer-events-auto flex items-center gap-2 px-2.5 py-1.5 rounded-xl shadow-xl border border-white/15 whitespace-nowrap"
           >
-            <span className="text-[11px] font-extrabold text-indigo-300 tabular-nums">
+            <span style={{ color: '#A5B4FC' }} className="text-[11px] font-extrabold tabular-nums">
               R = {compassCm} см
             </span>
             <button
@@ -550,9 +553,10 @@ export default function BoardGeoTools({
                 e.stopPropagation();
                 onDrawCompassCircle({ x: compass.cx, y: compass.cy }, compass.radius);
               }}
-              className="px-2 py-0.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-extrabold"
+              style={{ backgroundColor: '#10B981', color: '#052E16' }}
+              className="px-2 py-0.5 rounded-lg text-[11px] font-extrabold"
             >
-              ✏️ Круг
+              Начертить
             </button>
             <button
               type="button"
@@ -561,7 +565,8 @@ export default function BoardGeoTools({
                 e.stopPropagation();
                 onCloseCompass();
               }}
-              className="px-1.5 py-0.5 rounded-lg bg-slate-700 hover:bg-rose-500 text-white text-[10px] font-bold"
+              style={{ backgroundColor: '#334155', color: '#FFFFFF' }}
+              className="px-1.5 py-0.5 rounded-lg text-[10px] font-bold"
             >
               ✕
             </button>

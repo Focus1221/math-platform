@@ -9,7 +9,7 @@
 !.yarn/plugins
 !.yarn/releases
 !.yarn/versions
-project-export/
+/project-export
 
 # testing
 /coverage
@@ -41,6 +41,4 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 export-code.mjs
-project-code_2.txt
-project-code.txt
 schema.json

@@ -84,6 +84,7 @@ export default function CourseWorkspace({
   const [boardLayout, setBoardLayout] = useState<BoardViewMode>('glass');
   const [tutorOpen, setTutorOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [lifeTaskOpen, setLifeTaskOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
   const [confettiKey, setConfettiKey] = useState(0);
 
@@ -300,6 +301,7 @@ export default function CourseWorkspace({
 
   useEffect(() => {
     if (!activeTopic) return;
+    setLifeTaskOpen(false);
     setNotesDraft(activeTopic.teacher_notes || '');
     let cancelled = false;
     supabase
@@ -492,7 +494,6 @@ export default function CourseWorkspace({
   const activeStars = activeTopic ? starsMap[activeTopic.id] : undefined;
   const isTopicDone = activeTopic ? completedIds.includes(activeTopic.id) : false;
 
-  // Каждая звезда зажигается честно по своему шагу (без автоподстановки от isTopicDone)
   const slidesStar = activeTopic
     ? Boolean(activeStars?.slides_done) || slidesDoneIds.includes(activeTopic.id)
     : false;
@@ -625,10 +626,8 @@ export default function CourseWorkspace({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {/* Выбор стиля оформления */}
             <ThemePicker compact />
 
-            {/* Звук */}
             <button
               type="button"
               onClick={toggleSound}
@@ -642,7 +641,6 @@ export default function CourseWorkspace({
               {soundOn ? '🔊' : '🔇'}
             </button>
 
-            {/* Режим проектора / доски */}
             <button
               type="button"
               onClick={toggleBoardMode}
@@ -656,7 +654,6 @@ export default function CourseWorkspace({
               {boardMode ? '✕ Обычный вид' : '🖥️ Доска'}
             </button>
 
-            {/* Компактное меню учителя */}
             {isTeacher && !boardMode && (
               <div className="relative" ref={teacherMenuRef}>
                 <button
@@ -986,9 +983,9 @@ export default function CourseWorkspace({
               <GamificationHeader stats={stats} rewardBanner={rewardBanner} />
             )}
 
-            {/* Живая компактная карточка урока */}
+            {/* Компактная карточка урока */}
             <section
-              className={`bg-white rounded-3xl border-2 shadow-xs p-4 sm:p-5 space-y-3 ${
+              className={`bg-white rounded-3xl border-2 shadow-xs p-3.5 sm:p-5 space-y-2.5 ${
                 activeScheduleBadge === 'today'
                   ? 'border-emerald-400'
                   : activeScheduleBadge === 'tomorrow'
@@ -996,9 +993,9 @@ export default function CourseWorkspace({
                     : 'border-slate-200'
               }`}
             >
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                <div className="space-y-1.5 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
                     {activeScheduleBadge === 'today' && (
                       <span className="px-2.5 py-0.5 rounded-full bg-emerald-500 text-white font-extrabold">
                         ● Урок сегодня
@@ -1051,13 +1048,32 @@ export default function CourseWorkspace({
                 )}
               </div>
 
+              {/* Компактная сворачиваемая «Задача из жизни» */}
               {activeTopic.value_example && (
-                <div
-                  className={`px-3.5 py-2.5 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 text-indigo-900 ${
-                    boardMode ? 'text-sm sm:text-base' : 'text-xs sm:text-sm'
-                  }`}
-                >
-                  <strong>💡 Задача из жизни:</strong> {activeTopic.value_example}
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSound('click');
+                      setLifeTaskOpen((v) => !v);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200/80 text-indigo-800 text-xs font-extrabold transition"
+                  >
+                    <span>💡 Задача из жизни</span>
+                    <span className="text-[10px] opacity-70">
+                      {lifeTaskOpen ? '▴' : '▾'}
+                    </span>
+                  </button>
+
+                  {lifeTaskOpen && (
+                    <div
+                      className={`mt-2 px-3.5 py-2.5 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 text-indigo-900 animate-pop ${
+                        boardMode ? 'text-sm sm:text-base' : 'text-xs sm:text-sm'
+                      }`}
+                    >
+                      {activeTopic.value_example}
+                    </div>
+                  )}
                 </div>
               )}
             </section>

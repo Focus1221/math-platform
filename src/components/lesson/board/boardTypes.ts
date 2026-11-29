@@ -31,6 +31,7 @@ export type BoardElement =
       width: number;
       start: Point;
       end: Point;
+      showMeasure?: boolean;
     };
 
 export interface BoardPage {
@@ -41,15 +42,21 @@ export interface BoardPage {
   redoStack: BoardElement[][];
 }
 
+export interface DrawElementOptions {
+  coordOrigin?: Point | null;
+  isDark?: boolean;
+  isLiveDraft?: boolean;
+}
+
 export const GRID_STEP = 28;
 
 export const BOARD_COLORS = [
-  { value: '#0F172A', label: 'Чёрный' },
+  { value: '#0F172A', label: 'Графит' },
   { value: '#FFFFFF', label: 'Белый мел' },
   { value: '#2563EB', label: 'Синий' },
   { value: '#E11D48', label: 'Красный' },
   { value: '#059669', label: 'Зелёный' },
-  { value: '#D97706', label: 'Оранжевый' },
+  { value: '#EA580C', label: 'Оранжевый' },
   { value: '#FACC15', label: 'Жёлтый мел' },
 ];
 
@@ -58,6 +65,25 @@ export const BOARD_WIDTHS = [
   { value: 6, label: 'M' },
   { value: 11, label: 'L' },
 ];
+
+export function getCoordOrigin(width: number, height: number): Point {
+  return {
+    x: Math.round(width / 2 / GRID_STEP) * GRID_STEP,
+    y: Math.round(height / 2 / GRID_STEP) * GRID_STEP,
+  };
+}
+
+export function formatMathNum(val: number): string {
+  const rounded = Math.round(val * 10) / 10;
+  if (Object.is(rounded, -0) || Math.abs(rounded) < 0.05) return '0';
+  return String(rounded).replace('.', ',');
+}
+
+export function formatCoordPair(pt: Point, origin: Point): string {
+  const cx = (pt.x - origin.x) / GRID_STEP;
+  const cy = (origin.y - pt.y) / GRID_STEP;
+  return `(${formatMathNum(cx)}; ${formatMathNum(cy)})`;
+}
 
 export function snapPoint(p: Point, enabled: boolean): Point {
   if (!enabled) return p;
@@ -77,6 +103,90 @@ export function createEmptyPage(bg: BoardBg = 'grid'): BoardPage {
   };
 }
 
+function fillRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+export function drawMeasurePill(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  cx: number,
+  cy: number,
+  isDark = false,
+  accent = false
+): void {
+  ctx.save();
+  ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+  const metrics = ctx.measureText(text);
+  const padX = 7;
+  const h = 21;
+  const w = Math.ceil(metrics.width + padX * 2);
+  const x = Math.round(cx - w / 2);
+  const y = Math.round(cy - h / 2);
+
+  fillRoundedRect(ctx, x, y, w, h, 7);
+  if (accent) {
+    ctx.fillStyle = isDark ? '#34D399' : '#4F46E5';
+    ctx.fill();
+    ctx.fillStyle = isDark ? '#052E16' : '#FFFFFF';
+  } else {
+    ctx.fillStyle = isDark ? 'rgba(9, 31, 25, 0.94)' : 'rgba(255, 255, 255, 0.95)';
+    ctx.fill();
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = isDark ? 'rgba(250, 204, 21, 0.65)' : '#CBD5E1';
+    ctx.stroke();
+    ctx.fillStyle = isDark ? '#FEF08A' : '#0F172A';
+  }
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, cx, cy + 0.5);
+  ctx.restore();
+}
+
+export function drawCoordHoverCursor(
+  ctx: CanvasRenderingContext2D,
+  pt: Point,
+  origin: Point
+): void {
+  ctx.save();
+  ctx.strokeStyle = 'rgba(79, 70, 229, 0.32)';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(pt.x, origin.y);
+  ctx.lineTo(pt.x, pt.y);
+  ctx.lineTo(origin.x, pt.y);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.fillStyle = '#4F46E5';
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(pt.x, pt.y, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  const label = formatCoordPair(pt, origin);
+  drawMeasurePill(ctx, label, pt.x + 34, pt.y - 22, false, true);
+  ctx.restore();
+}
+
 export function drawBoardBackground(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -90,7 +200,7 @@ export function drawBoardBackground(
   }
 
   if (bg === 'chalk') {
-    ctx.fillStyle = '#0E2F25';
+    ctx.fillStyle = '#0D2B22';
     ctx.fillRect(0, 0, width, height);
 
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
@@ -108,7 +218,7 @@ export function drawBoardBackground(
     return;
   }
 
-  // Белая бумага для 'grid' и 'coords'
+  // Белый лист для 'grid' и 'coords'
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, width, height);
 
@@ -126,11 +236,10 @@ export function drawBoardBackground(
   ctx.stroke();
 
   if (bg === 'coords') {
-    const ox = Math.round(width / 2 / GRID_STEP) * GRID_STEP;
-    const oy = Math.round(height / 2 / GRID_STEP) * GRID_STEP;
+    const { x: ox, y: oy } = getCoordOrigin(width, height);
 
-    ctx.strokeStyle = '#334155';
-    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = '#1E293B';
+    ctx.fillStyle = '#1E293B';
     ctx.lineWidth = 2;
 
     // Ось X
@@ -157,9 +266,9 @@ export function drawBoardBackground(
     ctx.closePath();
     ctx.fill();
 
-    // Штрихи и подписи осей
+    // Штрихи и подписи
     ctx.font = '700 11px ui-monospace, monospace';
-    ctx.fillStyle = '#475569';
+    ctx.fillStyle = '#334155';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
 
@@ -193,7 +302,6 @@ export function drawBoardBackground(
       }
     }
 
-    // Ноль и названия осей
     ctx.font = '800 13px system-ui, sans-serif';
     ctx.fillStyle = '#0F172A';
     ctx.textAlign = 'right';
@@ -207,8 +315,11 @@ export function drawBoardBackground(
 
 export function drawBoardElement(
   ctx: CanvasRenderingContext2D,
-  el: BoardElement
+  el: BoardElement,
+  opts: DrawElementOptions = {}
 ): void {
+  const { coordOrigin = null, isDark = false, isLiveDraft = false } = opts;
+
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -253,15 +364,51 @@ export function drawBoardElement(
   ctx.lineWidth = el.width;
 
   const { start, end } = el;
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const dist = Math.hypot(dx, dy);
+  const shouldShowHud = Boolean(el.showMeasure) || isLiveDraft;
 
   if (el.kind === 'line') {
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
     ctx.lineTo(end.x, end.y);
     ctx.stroke();
+
+    if (shouldShowHud && dist > 16) {
+      const cm = dist / GRID_STEP;
+      const deg = Math.round(((Math.atan2(-dy, dx) * 180) / Math.PI + 360) % 360);
+      const midX = (start.x + end.x) / 2;
+      const midY = (start.y + end.y) / 2;
+      const nx = -dy / dist;
+      const ny = dx / dist;
+      const label =
+        isLiveDraft && !coordOrigin
+          ? `${formatMathNum(cm)} см · ${deg}°`
+          : `${formatMathNum(cm)} см`;
+
+      drawMeasurePill(ctx, label, midX + nx * 18, midY + ny * 18, isDark, isLiveDraft);
+
+      if (coordOrigin) {
+        drawMeasurePill(
+          ctx,
+          formatCoordPair(start, coordOrigin),
+          start.x,
+          start.y - 18,
+          isDark,
+          false
+        );
+        drawMeasurePill(
+          ctx,
+          formatCoordPair(end, coordOrigin),
+          end.x,
+          end.y - 18,
+          isDark,
+          isLiveDraft
+        );
+      }
+    }
   } else if (el.kind === 'arrow') {
-    const dx = end.x - start.x;
-    const dy = end.y - start.y;
     const angle = Math.atan2(dy, dx);
     const headLen = Math.max(12, el.width * 3.2);
 
@@ -270,7 +417,7 @@ export function drawBoardElement(
     ctx.lineTo(end.x, end.y);
     ctx.stroke();
 
-    if (Math.hypot(dx, dy) > 4) {
+    if (dist > 4) {
       ctx.beginPath();
       ctx.moveTo(end.x, end.y);
       ctx.lineTo(
@@ -284,22 +431,81 @@ export function drawBoardElement(
       ctx.closePath();
       ctx.fill();
     }
+
+    if (shouldShowHud && dist > 20) {
+      const cm = dist / GRID_STEP;
+      const midX = (start.x + end.x) / 2;
+      const midY = (start.y + end.y) / 2;
+      const nx = -dy / dist;
+      const ny = dx / dist;
+      drawMeasurePill(
+        ctx,
+        `${formatMathNum(cm)} см`,
+        midX + nx * 18,
+        midY + ny * 18,
+        isDark,
+        isLiveDraft
+      );
+    }
   } else if (el.kind === 'rect') {
     const x = Math.min(start.x, end.x);
     const y = Math.min(start.y, end.y);
-    const w = Math.abs(end.x - start.x);
-    const h = Math.abs(end.y - start.y);
+    const w = Math.abs(dx);
+    const h = Math.abs(dy);
     ctx.strokeRect(x, y, w, h);
+
+    if (shouldShowHud && w > 22 && h > 22) {
+      const wCm = w / GRID_STEP;
+      const hCm = h / GRID_STEP;
+      const area = wCm * hCm;
+      drawMeasurePill(ctx, `${formatMathNum(wCm)} см`, x + w / 2, y - 15, isDark, false);
+      drawMeasurePill(ctx, `${formatMathNum(hCm)} см`, x + w + 26, y + h / 2, isDark, false);
+      if (w > 84 && h > 44) {
+        drawMeasurePill(
+          ctx,
+          `S = ${formatMathNum(area)} см²`,
+          x + w / 2,
+          y + h / 2,
+          isDark,
+          isLiveDraft
+        );
+      }
+    }
   } else if (el.kind === 'circle') {
-    const r = Math.hypot(end.x - start.x, end.y - start.y);
+    const r = dist;
     ctx.beginPath();
     ctx.arc(start.x, start.y, r, 0, Math.PI * 2);
     ctx.stroke();
-    // Точка центра окружности — удобно для задач по геометрии
+
     if (r > 14) {
       ctx.beginPath();
       ctx.arc(start.x, start.y, Math.max(2.5, el.width * 0.65), 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    if (shouldShowHud && r > 18) {
+      // Пунктирный радиус для наглядности
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 1.5;
+      ctx.globalAlpha = 0.75;
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.lineTo(end.x, end.y);
+      ctx.stroke();
+      ctx.restore();
+
+      const rCm = r / GRID_STEP;
+      const midX = (start.x + end.x) / 2;
+      const midY = (start.y + end.y) / 2;
+      drawMeasurePill(
+        ctx,
+        `R = ${formatMathNum(rCm)} см`,
+        midX,
+        midY - 16,
+        isDark,
+        isLiveDraft
+      );
     }
   }
 

@@ -2,9 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { playSound } from '@/lib/audio/sound';
 import LessonSlidesPlayer from './LessonSlidesPlayer';
 import SlideStudioPanel from './SlideStudioPanel';
 import MaterialPreviewModal from './MaterialPreviewModal';
+import LiveLessonScenes, { detectScenePack } from './scenes/LiveLessonScenes';
 import type { Material, Topic } from '@/types/db';
 
 interface Props {
@@ -58,6 +60,9 @@ export default function TheoryTab({
 }: Props) {
   const supabase = createClient();
 
+  const hasLiveScenes = Boolean(detectScenePack(topic));
+  const [showTextNotes, setShowTextNotes] = useState(false);
+
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(topic.theory_md || '');
   const [savingTheory, setSavingTheory] = useState(false);
@@ -78,6 +83,7 @@ export default function TheoryTab({
   useEffect(() => {
     setDraft(topic.theory_md || '');
     setEditing(false);
+    setShowTextNotes(false);
   }, [topic.id, topic.theory_md]);
 
   const visibleMaterials = materials.filter((m) => m.kind !== 'iframe_game');
@@ -165,72 +171,120 @@ export default function TheoryTab({
     }
   }
 
-  // Если материалов нет и не включён редактор — отдаём всю ширину под слайды
+  // Если материалов нет и не включён редактор — отдаём всю ширину под урок
   const hideEmptyMaterials = !canEdit && visibleMaterials.length === 0;
+  const showingLiveScene = hasLiveScenes && !canEdit && !showTextNotes;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-      {/* Основная колонка: Интерактивные слайды и конспект */}
+      {/* Основная колонка: Живой разбор или слайды/шпаргалка */}
       <div
         className={`${
           hideEmptyMaterials ? 'lg:col-span-3' : 'lg:col-span-2'
-        } bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-4`}
+        } space-y-3`}
       >
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-          <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
-            📘 Урок и слайды
-          </h3>
-          {canEdit && (
-            <button
-              type="button"
-              onClick={() => {
-                setDraft(topic.theory_md || '');
-                setEditing((v) => !v);
-              }}
-              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition"
-            >
-              {editing ? 'Отмена' : '✏️ Текст конспекта'}
-            </button>
-          )}
-        </div>
-
-        {canEdit && editing ? (
-          <div className="space-y-3">
-            <p className="text-xs text-slate-500">
-              Поддерживается Markdown и формулы LaTeX, например{' '}
-              <code>{'$\\frac{3}{4} + \\sqrt{x}$'}</code>.
-            </p>
-            <textarea
-              rows={14}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              className="w-full p-3.5 text-sm font-mono bg-slate-50 border border-slate-300 rounded-2xl focus:outline-none focus:border-indigo-500"
-            />
-            <div className="flex justify-end">
+        {/* Переключатель «Живой разбор / Шпаргалка» (только для тем с живыми сценами) */}
+        {hasLiveScenes && !canEdit && (
+          <div className="flex items-center justify-between gap-2">
+            <div className="inline-flex p-1 rounded-2xl bg-white border border-slate-200 shadow-2xs">
               <button
                 type="button"
-                disabled={savingTheory}
-                onClick={saveTheory}
-                className="btn-tactile px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 disabled:opacity-60 text-white text-xs sm:text-sm font-extrabold transition"
+                onClick={() => {
+                  playSound('click');
+                  setShowTextNotes(false);
+                }}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition ${
+                  !showTextNotes
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
-                {savingTheory ? 'Сохранение...' : '💾 Сохранить конспект'}
+                ✨ Живой разбор
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playSound('click');
+                  setShowTextNotes(true);
+                }}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition ${
+                  showTextNotes
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                📄 Шпаргалка
               </button>
             </div>
           </div>
+        )}
+
+        {showingLiveScene ? (
+          <LiveLessonScenes
+            key={topic.id}
+            topic={topic}
+            onCompleted={onSlidesCompleted}
+            onGoToPractice={onGoToPractice}
+          />
         ) : (
-          <div className="space-y-4">
-            <LessonSlidesPlayer
-              topic={topic}
-              boardMode={boardMode}
-              isTeacherView={canEdit}
-              onSlidesCompleted={onSlidesCompleted}
-              onGoToPractice={onGoToPractice}
-            />
-            {canEdit && (
-              <SlideStudioPanel
-                topic={topic}
-                onTopicUpdated={onTopicUpdated}
-              />
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
+                {hasLiveScenes && !canEdit ? '📄 Шпаргалка и слайды' : '📘 Урок и слайды'}
+              </h3>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraft(topic.theory_md || '');
+                    setEditing((v) => !v);
+                  }}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition"
+                >
+                  {editing ? 'Отмена' : '✏️ Текст конспекта'}
+                </button>
+              )}
+            </div>
+
+            {canEdit && editing ? (
+              <div className="space-y-3">
+                <p className="text-xs text-slate-500">
+                  Поддерживается Markdown и формулы LaTeX, например{' '}
+                  <code>{'$\\frac{3}{4} + \\sqrt{x}$'}</code>.
+                </p>
+                <textarea
+                  rows={14}
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  className="w-full p-3.5 text-sm font-mono bg-slate-50 border border-slate-300 rounded-2xl focus:outline-none focus:border-indigo-500"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={savingTheory}
+                    onClick={saveTheory}
+                    className="btn-tactile px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 disabled:opacity-60 text-white text-xs sm:text-sm font-extrabold transition"
+                  >
+                    {savingTheory ? 'Сохранение...' : '💾 Сохранить конспект'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <LessonSlidesPlayer
+                  topic={topic}
+                  boardMode={boardMode}
+                  isTeacherView={canEdit}
+                  onSlidesCompleted={onSlidesCompleted}
+                  onGoToPractice={onGoToPractice}
+                />
+                {canEdit && (
+                  <SlideStudioPanel
+                    topic={topic}
+                    onTopicUpdated={onTopicUpdated}
+                  />
+                )}
+              </div>
             )}
           </div>
         )}
