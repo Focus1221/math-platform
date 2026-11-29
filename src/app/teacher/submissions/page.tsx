@@ -46,17 +46,8 @@ async function SubmissionsContent() {
     );
   }
 
-  const [
-    { data: classroomsData },
-    { data: profilesData },
-    { data: topicsData },
-    { data: tasksData },
-    { data: subsData },
-  ] = await Promise.all([
+  const [{ data: classroomsData }, { data: subsData }] = await Promise.all([
     admin.from('classrooms').select('id, name').order('name'),
-    admin.from('profiles').select('id, full_name, classroom_id'),
-    admin.from('topics').select('id, title, order_index'),
-    admin.from('homework_tasks').select('id, topic_id, question_md, points, type'),
     admin
       .from('submissions')
       .select(
@@ -67,34 +58,66 @@ async function SubmissionsContent() {
       .limit(150),
   ]);
 
-  const classMap = new Map(
-    (classroomsData || []).map((c) => [c.id, c.name])
+  const subs = subsData || [];
+  if (subs.length === 0) {
+    return (
+      <SubmissionsReviewClient
+        classrooms={(classroomsData as ReviewClassroom[]) || []}
+        initialItems={[]}
+      />
+    );
+  }
+
+  const studentIds = Array.from(new Set(subs.map((s) => s.student_id)));
+  const taskIds = Array.from(new Set(subs.map((s) => s.task_id)));
+  const photoPaths = Array.from(
+    new Set(subs.map((s) => s.photo_path).filter((p): p is string => Boolean(p)))
   );
-  const profileMap = new Map(
-    (profilesData || []).map((p) => [p.id, p])
-  );
-  const topicMap = new Map(
-    (topicsData || []).map((t) => [t.id, t])
-  );
-  const taskMap = new Map(
-    (tasksData || []).map((t) => [t.id, t])
-  );
+
+  const [{ data: profilesData }, { data: tasksData }, signedRes] =
+    await Promise.all([
+      admin
+        .from('profiles')
+        .select('id, full_name, classroom_id')
+        .in('id', studentIds),
+      admin
+        .from('homework_tasks')
+        .select('id, topic_id, question_md, points, type')
+        .in('id', taskIds),
+      photoPaths.length > 0
+        ? admin.storage
+            .from('student-submissions')
+            .createSignedUrls(photoPaths, 3600)
+        : Promise.resolve({ data: [] }),
+    ]);
+
+  const topicIds = Array.from(new Set((tasksData || []).map((t) => t.topic_id)));
+  const { data: topicsData } = topicIds.length
+    ? await admin
+        .from('topics')
+        .select('id, title, order_index')
+        .in('id', topicIds)
+    : { data: [] };
+
+  const classMap = new Map((classroomsData || []).map((c) => [c.id, c.name]));
+  const profileMap = new Map((profilesData || []).map((p) => [p.id, p]));
+  const topicMap = new Map((topicsData || []).map((t) => [t.id, t]));
+  const taskMap = new Map((tasksData || []).map((t) => [t.id, t]));
+  const photoUrlMap = new Map<string, string>();
+
+  for (const row of signedRes.data || []) {
+    if (row.path && row.signedUrl) {
+      photoUrlMap.set(row.path, row.signedUrl);
+    }
+  }
 
   const items: ReviewSubmissionItem[] = [];
 
-  for (const sub of subsData || []) {
+  for (const sub of subs) {
     const task = taskMap.get(sub.task_id);
     if (!task) continue;
     const topic = topicMap.get(task.topic_id);
     const prof = profileMap.get(sub.student_id);
-
-    let photoUrl: string | null = null;
-    if (sub.photo_path) {
-      const { data: signed } = await admin.storage
-        .from('student-submissions')
-        .createSignedUrl(sub.photo_path, 3600);
-      photoUrl = signed?.signedUrl || null;
-    }
 
     items.push({
       id: sub.id,
@@ -109,7 +132,7 @@ async function SubmissionsContent() {
       questionMd: task.question_md || '',
       maxPoints: Number(task.points || 2),
       answerText: sub.answer_text || '',
-      photoUrl,
+      photoUrl: sub.photo_path ? photoUrlMap.get(sub.photo_path) || null : null,
       status: sub.status,
       score: Number(sub.score || 0),
       teacherComment: sub.teacher_comment || '',

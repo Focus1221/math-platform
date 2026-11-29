@@ -13,13 +13,14 @@ const POOLS = [
   180, 210, 225, 234, 270, 315, 360, 405, 450, 512, 630, 729, 810, 945, 1230,
   2340, 137, 251,
 ];
+const INITIAL_NUMBER = 180;
 
 function pickNumber() {
   return POOLS[randInt(0, POOLS.length - 1)];
 }
 
 export default function DivisibilitySim({ onResult }: Props) {
-  const [num, setNum] = useState(() => pickNumber());
+  const [num, setNum] = useState(INITIAL_NUMBER);
   const [selected, setSelected] = useState<number[]>([]);
   const [checked, setChecked] = useState(false);
   const [isOk, setIsOk] = useState(false);

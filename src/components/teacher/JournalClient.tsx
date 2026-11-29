@@ -1,7 +1,8 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useTransition } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 
 export interface ClassroomRow {
   id: string;
@@ -61,12 +62,18 @@ interface Props {
   initialClassrooms: ClassroomRow[];
   initialStudents: StudentRow[];
   courses: JournalCourse[];
+  activeCourseId: string;
+  activeQuarter: number;
   topics: JournalTopic[];
   progressList: ProgressEntry[];
   topicScores: TopicScoreEntry[];
 }
 
-function getScoreBadgeClasses(score: number, maxPoints: number, heatmapOn: boolean): string {
+function getScoreBadgeClasses(
+  score: number,
+  maxPoints: number,
+  heatmapOn: boolean
+): string {
   if (!heatmapOn || maxPoints <= 0) {
     return 'bg-indigo-100 text-indigo-800';
   }
@@ -80,18 +87,21 @@ export default function JournalClient({
   initialClassrooms,
   initialStudents,
   courses,
+  activeCourseId,
+  activeQuarter,
   topics,
   progressList,
   topicScores,
 }: Props) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+
   const [tab, setTab] = useState<'matrix' | 'classes'>('matrix');
   const [classrooms, setClassrooms] = useState<ClassroomRow[]>(initialClassrooms);
   const [students, setStudents] = useState<StudentRow[]>(initialStudents);
 
   // Фильтры матрицы и тепловой карты
   const [selectedClassId, setSelectedClassId] = useState<string>('all');
-  const [selectedCourseId, setSelectedCourseId] = useState<string>(courses[0]?.id || '');
-  const [selectedQuarter, setSelectedQuarter] = useState<number>(1);
   const [heatmapOn, setHeatmapOn] = useState<boolean>(true);
   const [focusedTopicId, setFocusedTopicId] = useState<string | null>(null);
 
@@ -115,6 +125,16 @@ export default function JournalClient({
     isPin: boolean;
   } | null>(null);
   const [busyStudentId, setBusyStudentId] = useState<string | null>(null);
+
+  function navigateFilter(nextCourseId: string, nextQuarter: number) {
+    setFocusedTopicId(null);
+    startTransition(() => {
+      const params = new URLSearchParams();
+      if (nextCourseId) params.set('course', nextCourseId);
+      params.set('quarter', String(nextQuarter));
+      router.replace(`/teacher/journal?${params.toString()}`, { scroll: false });
+    });
+  }
 
   const activeBulkClassId = useMemo(() => {
     if (bulkClassId && classrooms.some((c) => c.id === bulkClassId)) {
@@ -149,11 +169,8 @@ export default function JournalClient({
   );
 
   const visibleTopics = useMemo(
-    () =>
-      topics
-        .filter((t) => t.course_id === selectedCourseId && t.quarter === selectedQuarter)
-        .sort((a, b) => a.order_index - b.order_index),
-    [topics, selectedCourseId, selectedQuarter]
+    () => [...topics].sort((a, b) => a.order_index - b.order_index),
+    [topics]
   );
 
   const visibleStudents = useMemo(() => {
@@ -225,7 +242,9 @@ export default function JournalClient({
       .sort((a, b) => (a.avgPct ?? 100) - (b.avgPct ?? 100));
   }, [topicHeatMap]);
 
-  const focusedStats = focusedTopicId ? topicHeatMap.get(focusedTopicId) || null : null;
+  const focusedStats = focusedTopicId
+    ? topicHeatMap.get(focusedTopicId) || null
+    : null;
 
   async function handleCreateClass(e: React.FormEvent) {
     e.preventDefault();
@@ -469,7 +488,7 @@ export default function JournalClient({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `journal-q${selectedQuarter}.csv`;
+    a.download = `journal-q${activeQuarter}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -575,7 +594,11 @@ export default function JournalClient({
 
         {/* ВКЛАДКА 1: Сводная матрица + Тепловая карта пробелов */}
         {tab === 'matrix' && (
-          <div className="space-y-4">
+          <div
+            className={`space-y-4 transition-opacity ${
+              isPending ? 'opacity-60' : 'opacity-100'
+            }`}
+          >
             <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-3">
                 <select
@@ -596,12 +619,10 @@ export default function JournalClient({
                 </select>
 
                 <select
-                  value={selectedCourseId}
-                  onChange={(e) => {
-                    setSelectedCourseId(e.target.value);
-                    setFocusedTopicId(null);
-                  }}
-                  className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl"
+                  value={activeCourseId}
+                  disabled={isPending}
+                  onChange={(e) => navigateFilter(e.target.value, activeQuarter)}
+                  className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl disabled:opacity-60"
                 >
                   {courses.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -615,12 +636,10 @@ export default function JournalClient({
                     <button
                       key={q}
                       type="button"
-                      onClick={() => {
-                        setSelectedQuarter(q);
-                        setFocusedTopicId(null);
-                      }}
+                      disabled={isPending}
+                      onClick={() => navigateFilter(activeCourseId, q)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                        selectedQuarter === q
+                        activeQuarter === q
                           ? 'bg-indigo-600 text-white'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
@@ -915,7 +934,10 @@ export default function JournalClient({
                         <td className="sticky left-0 z-10 bg-slate-50 px-4 py-2.5 font-extrabold text-slate-700 border-r border-slate-200">
                           🔥 Ср. усвоение ДЗ
                         </td>
-                        <td colSpan={3} className="px-3 py-2.5 text-center text-[11px] text-slate-500 border-r border-slate-200">
+                        <td
+                          colSpan={3}
+                          className="px-3 py-2.5 text-center text-[11px] text-slate-500 border-r border-slate-200"
+                        >
                           По сдавшим
                         </td>
                         {visibleTopics.map((t) => {
@@ -1171,7 +1193,9 @@ export default function JournalClient({
                                 </span>
                               </>
                             ) : (
-                              <span className="text-slate-400 truncate">{st.email}</span>
+                              <span className="text-slate-400 truncate">
+                                {st.email}
+                              </span>
                             )}
                           </div>
                         </div>

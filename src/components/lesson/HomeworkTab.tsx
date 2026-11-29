@@ -5,8 +5,9 @@ import { createClient } from '@/lib/supabase/client';
 import MathMarkdown from './MathMarkdown';
 import { playSound } from '@/lib/audio/sound';
 import { compressImageFile } from '@/lib/media/compressImage';
-import type { HomeworkTask, Profile, Submission, Topic } from '@/types/db';
 import MathInput from '@/components/ui/MathInput';
+import type { HomeworkTask, Profile, Submission, Topic } from '@/types/db';
+
 interface Props {
   topic: Topic;
   canEdit: boolean;
@@ -333,16 +334,28 @@ export default function HomeworkTab({
         }
         writeLocalDrafts(draftStorageKey, cleanedLocal);
 
-        // Определяем статус экзамена СОР / СОЧ (учитывая сдачу на другом устройстве)
+        // Определяем статус экзамена СОР / СОЧ без досрочной блокировки после фото
         let resolvedSession: ExamSession | null = null;
         if (isStudentExam && loadedTasks.length > 0) {
           const savedSession = readExamSession(examStorageKey);
           const hasAutoChecked = loadedTasks.some(
             (t) => t.type !== 'open' && subMap[t.id]?.status === 'checked'
           );
+          const hasGraded = loadedTasks.some(
+            (t) => subMap[t.id]?.status === 'graded'
+          );
           const allHaveSubs = loadedTasks.every((t) => Boolean(subMap[t.id]));
+          const hasActiveLocalSession = Boolean(
+            savedSession &&
+              !savedSession.finishedAt &&
+              savedSession.endsAt > Date.now()
+          );
 
-          if (hasAutoChecked || allHaveSubs) {
+          if (
+            hasAutoChecked ||
+            hasGraded ||
+            (allHaveSubs && !hasActiveLocalSession)
+          ) {
             const now = Date.now();
             resolvedSession = savedSession
               ? { ...savedSession, finishedAt: savedSession.finishedAt || now }
@@ -1167,7 +1180,9 @@ export default function HomeworkTab({
 
                     {sub?.status === 'pending_review' && (
                       <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs font-semibold text-sky-800">
-                        ⏳ Решение отправлено и ожидает проверки учителя.
+                        {examActive
+                          ? '📎 Фото прикреплено. Можешь дописать текст и сдать всю работу кнопкой выше.'
+                          : '⏳ Решение отправлено и ожидает проверки учителя.'}
                       </div>
                     )}
 

@@ -34,10 +34,21 @@ async function CourseDetailContent({
     .eq('course_id', course.id)
     .order('order_index', { ascending: true });
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const topicList = (topics as Topic[]) || [];
+  const topicIds = topicList.map((t) => t.id);
 
+  const [{ data: hwTopicRows }, { data: authData }] = await Promise.all([
+    topicIds.length > 0
+      ? supabase.from('homework_tasks').select('topic_id').in('topic_id', topicIds)
+      : Promise.resolve({ data: [] }),
+    supabase.auth.getUser(),
+  ]);
+
+  const topicIdsWithHw = Array.from(
+    new Set((hwTopicRows || []).map((r: { topic_id: string }) => r.topic_id))
+  );
+
+  const user = authData.user;
   let profile: Profile | null = null;
   let completedIds: string[] = [];
   let classrooms: { id: string; name: string; join_code: string }[] = [];
@@ -78,8 +89,9 @@ async function CourseDetailContent({
   return (
     <CourseWorkspace
       course={course as Course}
-      initialTopics={(topics as Topic[]) || []}
+      initialTopics={topicList}
       initialCompletedIds={completedIds}
+      topicIdsWithHw={topicIdsWithHw}
       profile={profile}
       classrooms={classrooms}
       initialSchedules={schedules}

@@ -14,16 +14,17 @@ import TaskGeneratorSim from '@/components/simulators/TaskGeneratorSim';
 import type { Material, Profile, Topic } from '@/types/db';
 
 type SimId =
+  | 'generator'
   | 'coord_ray'
   | 'divisibility'
   | 'fractions_visual'
   | 'angles'
   | 'sets'
   | 'percent_grid'
-  | 'diagrams'
-  | 'generator';
+  | 'diagrams';
 
 const SIMULATORS: { id: SimId; name: string; icon: string }[] = [
+  { id: 'generator', name: 'Тренажёр по теме', icon: '🎲' },
   { id: 'coord_ray', name: 'Координатный луч', icon: '📏' },
   { id: 'divisibility', name: 'Блиц: Делимость', icon: '⚡' },
   { id: 'fractions_visual', name: 'Пицца дробей', icon: '🍕' },
@@ -31,20 +32,33 @@ const SIMULATORS: { id: SimId; name: string; icon: string }[] = [
   { id: 'sets', name: 'Эйлер–Венн', icon: '⭕' },
   { id: 'percent_grid', name: 'Проценты 10×10', icon: '💯' },
   { id: 'diagrams', name: 'Диаграммы', icon: '📊' },
-  { id: 'generator', name: 'Генератор задач', icon: '🎲' },
 ];
 
-function resolveDefaultSim(simType: string): SimId {
-  const direct: SimId[] = [
-    'coord_ray',
-    'divisibility',
-    'fractions_visual',
-    'angles',
-    'sets',
-    'percent_grid',
-    'diagrams',
-  ];
-  return direct.includes(simType as SimId) ? (simType as SimId) : 'generator';
+function resolveDefaultSim(topic: Topic): SimId {
+  const title = topic.title.toLowerCase();
+
+  // Визуальные песочницы открываем по умолчанию только на точно подходящих темах
+  if (topic.sim_type === 'coord_ray') return 'coord_ray';
+  if (topic.sim_type === 'angles') return 'angles';
+  if (topic.sim_type === 'sets') return 'sets';
+  if (topic.sim_type === 'percent_grid') return 'percent_grid';
+  if (topic.sim_type === 'diagrams') return 'diagrams';
+
+  // Блиц делимости 2/3/5/9/10 — именно на теме признаков делимости (№11)
+  if (topic.sim_type === 'divisibility' && title.includes('признак')) {
+    return 'divisibility';
+  }
+
+  // Пицца дробей и сравнение — на введении (№15) и сравнении дробей (№21)
+  if (
+    topic.sim_type === 'fractions_visual' &&
+    (title.includes('чтение') || title.includes('сравнен'))
+  ) {
+    return 'fractions_visual';
+  }
+
+  // Для всех остальных тем открываем точный бесконечный генератор текущей темы
+  return 'generator';
 }
 
 interface Props {
@@ -69,7 +83,7 @@ export default function InteractiveTab({
   const supabase = createClient();
 
   const [activeSim, setActiveSim] = useState<SimId>(() =>
-    resolveDefaultSim(topic.sim_type)
+    resolveDefaultSim(topic)
   );
   const [correctCount, setCorrectCount] = useState(0);
   const [streak, setStreak] = useState(0);
@@ -77,9 +91,9 @@ export default function InteractiveTab({
   const [embedTitle, setEmbedTitle] = useState('');
   const [embedInput, setEmbedInput] = useState('');
 
-  // При смене темы подбираем профильный симулятор и подгружаем счётчик ученика из БД
+  // При смене темы подбираем профильный тренажёр и подгружаем счётчик ученика из БД
   useEffect(() => {
-    setActiveSim(resolveDefaultSim(topic.sim_type));
+    setActiveSim(resolveDefaultSim(topic));
     if (!profile) return;
 
     let cancelled = false;
@@ -102,7 +116,7 @@ export default function InteractiveTab({
     return () => {
       cancelled = true;
     };
-  }, [topic.id, topic.sim_type, profile?.id]);
+  }, [topic.id, topic.title, topic.sim_type, profile?.id]);
 
   async function handleSimResult(isCorrect: boolean) {
     const nextCorrect = isCorrect ? correctCount + 1 : correctCount;
@@ -176,10 +190,10 @@ export default function InteractiveTab({
               Интерактивная лаборатория
             </h3>
             <p className="text-xs text-slate-500">
-              Тренажёр подобран под текущую тему, но можно открыть любую песочницу.
+              Задачи генерируются каждый раз новые под текущую тему, а рядом доступны визуальные песочницы.
             </p>
           </div>
-          <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl text-xs font-semibold">
+          <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl text-xs font-semibold tabular-nums">
             <span className="text-emerald-800">
               🏆 Решено: <strong>{correctCount}</strong>
             </span>
@@ -195,7 +209,10 @@ export default function InteractiveTab({
             <button
               key={s.id}
               type="button"
-              onClick={() => setActiveSim(s.id)}
+              onClick={() => {
+                playSound('click');
+                setActiveSim(s.id);
+              }}
               className={`px-3 py-2 rounded-xl text-xs font-semibold border transition flex items-center gap-1.5 ${
                 activeSim === s.id
                   ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
@@ -208,6 +225,13 @@ export default function InteractiveTab({
         </div>
 
         <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 sm:p-6">
+          {activeSim === 'generator' && (
+            <TaskGeneratorSim
+              topic={topic}
+              initialSimType={topic.sim_type}
+              onResult={handleSimResult}
+            />
+          )}
           {activeSim === 'percent_grid' && <PercentGridSim onResult={handleSimResult} />}
           {activeSim === 'diagrams' && <DiagramsSim onResult={handleSimResult} />}
           {activeSim === 'coord_ray' && <CoordRaySim onResult={handleSimResult} />}
@@ -215,9 +239,6 @@ export default function InteractiveTab({
           {activeSim === 'fractions_visual' && <FractionsSim onResult={handleSimResult} />}
           {activeSim === 'angles' && <ProtractorSim onResult={handleSimResult} />}
           {activeSim === 'sets' && <SetsVennSim onResult={handleSimResult} />}
-          {activeSim === 'generator' && (
-            <TaskGeneratorSim initialSimType={topic.sim_type} onResult={handleSimResult} />
-          )}
         </div>
       </div>
 

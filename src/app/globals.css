@@ -702,38 +702,50 @@ html[data-theme="cosmos"] .theme-scene--cosmos {
   }
 
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-indigo-50,
+  :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-indigo-50\/90,
+  :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-indigo-50\/80,
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-indigo-50\/70,
+  :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-indigo-50\/60,
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-indigo-50\/50,
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-indigo-50\/40 {
-    background-color: rgba(99, 102, 241, 0.18);
+    background-color: rgba(99, 102, 241, 0.2);
   }
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-indigo-100 {
-    background-color: rgba(99, 102, 241, 0.26);
+    background-color: rgba(99, 102, 241, 0.28);
   }
   [data-theme="chalk"] .bg-indigo-50,
+  [data-theme="chalk"] .bg-indigo-50\/90,
+  [data-theme="chalk"] .bg-indigo-50\/80,
   [data-theme="chalk"] .bg-indigo-50\/70,
+  [data-theme="chalk"] .bg-indigo-50\/60,
   [data-theme="chalk"] .bg-indigo-50\/50,
+  [data-theme="chalk"] .bg-indigo-50\/40,
   [data-theme="chalk"] .bg-indigo-100 {
-    background-color: rgba(16, 185, 129, 0.2);
+    background-color: rgba(16, 185, 129, 0.22);
   }
 
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-emerald-50,
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-emerald-50\/90,
+  :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-emerald-50\/80,
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-emerald-50\/70,
+  :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-emerald-50\/60,
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-emerald-50\/50,
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-emerald-50\/40 {
-    background-color: rgba(16, 185, 129, 0.16);
+    background-color: rgba(16, 185, 129, 0.18);
   }
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-emerald-100,
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-emerald-100\/70 {
-    background-color: rgba(16, 185, 129, 0.25);
+    background-color: rgba(16, 185, 129, 0.26);
   }
 
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-amber-50,
+  :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-amber-50\/90,
+  :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-amber-50\/80,
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-amber-50\/70,
+  :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-amber-50\/60,
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-amber-50\/50,
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-amber-50\/40 {
-    background-color: rgba(245, 158, 11, 0.16);
+    background-color: rgba(245, 158, 11, 0.18);
   }
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-amber-100 {
     background-color: rgba(245, 158, 11, 0.26);
@@ -747,14 +759,18 @@ html[data-theme="cosmos"] .theme-scene--cosmos {
   }
 
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-sky-50,
+  :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-sky-50\/80,
+  :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-sky-50\/70,
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-sky-50\/60 {
-    background-color: rgba(14, 165, 233, 0.16);
+    background-color: rgba(14, 165, 233, 0.18);
   }
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-sky-100 {
     background-color: rgba(14, 165, 233, 0.26);
   }
 
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-rose-50,
+  :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-rose-50\/70,
+  :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-rose-50\/60,
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-rose-50\/50 {
     background-color: rgba(244, 63, 94, 0.18);
   }
@@ -763,6 +779,9 @@ html[data-theme="cosmos"] .theme-scene--cosmos {
   }
 
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-violet-50,
+  :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-violet-50\/80,
+  :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-violet-50\/70,
+  :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-violet-50\/60,
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-violet-50\/40,
   :is([data-theme="chalk"], [data-theme="cosmos"]) .bg-purple-50 {
     background-color: rgba(139, 92, 246, 0.2);
@@ -885,7 +904,8 @@ html[data-theme="cosmos"] .theme-scene--cosmos {
     background-color: #111830;
     color: #F1F5F9;
   }
-/* Непрозрачное меню тем во всех мирах (текст под меню не просвечивает) */
+
+  /* Непрозрачное меню тем во всех мирах (текст под меню не просвечивает) */
   html:not([data-theme]) .theme-popover,
   [data-theme="ocean"] .theme-popover,
   [data-theme="comic"] .theme-popover {
@@ -920,9 +940,7 @@ html[data-theme="cosmos"] .theme-scene--cosmos {
     border-color: rgba(129, 140, 248, 0.45) !important;
   }
 
-
-}
-/* ============================================================
+  /* ============================================================
      ЩИТ КОНТРАСТНОСТИ: изоляция MathBoard, клавиатуры и меню тем
      от глобального перекрашивания в тёмных темах (chalk / cosmos)
      ============================================================ */
@@ -1024,6 +1042,8 @@ html[data-theme="cosmos"] .theme-scene--cosmos {
   [data-theme="cosmos"] .math-kb-shell button {
     border-color: rgba(255, 255, 255, 0.16);
   }
+}
+
 /* Уважаем системную настройку отключения анимаций */
 @media (prefers-reduced-motion: reduce) {
   .animate-gradient-flow,

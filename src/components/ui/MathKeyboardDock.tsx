@@ -202,15 +202,17 @@ export default function MathKeyboardDock() {
   return (
     <div
       data-math-keyboard="true"
-      className="fixed bottom-0 inset-x-0 z-[75] px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pointer-events-none select-none print:hidden"
+      className="fixed bottom-0 inset-x-0 z-[75] px-0 sm:px-2 pt-2 pointer-events-none select-none print:hidden"
     >
-      <div className="math-kb-shell pointer-events-auto max-w-lg mx-auto rounded-3xl border-2 border-slate-200 bg-white/95 backdrop-blur-xl shadow-2xl p-2.5 sm:p-3 space-y-2 animate-pop">
+      <div className="math-kb-shell pointer-events-auto max-w-lg mx-auto rounded-t-3xl rounded-b-none sm:rounded-3xl border-2 border-b-0 sm:border-b-2 border-slate-200 bg-white/98 backdrop-blur-xl shadow-2xl p-2.5 sm:p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-2 animate-pop">
         {/* Верхняя полоса: живой предпросмотр ответа + переключатели */}
         <div className="flex items-center gap-1.5">
           <div className="flex-1 min-w-0 h-9 px-3 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-between gap-2 overflow-hidden">
             <span
               className={`font-mono text-sm font-extrabold truncate ${
-                active.value ? 'text-slate-900' : 'text-slate-400 font-sans font-semibold text-xs'
+                active.value
+                  ? 'text-slate-900'
+                  : 'text-slate-400 font-sans font-semibold text-xs'
               }`}
             >
               {active.value || active.placeholder || 'Вводи ответ...'}
@@ -265,7 +267,6 @@ export default function MathKeyboardDock() {
 
         {/* Основная сетка 5 колонок */}
         <div className="grid grid-cols-5 gap-1.5">
-          {/* Первые 3 строки (4 клавиши + 5-я служебная колонка справа) */}
           {rows.map((row, rowIdx) => (
             <div key={rowIdx} className="contents">
               {row.map((key) => (
@@ -285,7 +286,6 @@ export default function MathKeyboardDock() {
                 </button>
               ))}
 
-              {/* 5-я колонка справа */}
               {rowIdx === 0 && (
                 <button
                   type="button"
@@ -325,7 +325,7 @@ export default function MathKeyboardDock() {
             </div>
           ))}
 
-          {/* Нижняя 4-я строка: Сброс, 0, Пробел, Проверить/Готово */}
+          {/* Нижний ряд */}
           <button
             type="button"
             title="Очистить поле"

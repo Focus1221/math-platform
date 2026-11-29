@@ -111,19 +111,24 @@ export async function POST(request: Request) {
 
     const admin = createAdminSupabase();
 
-    const [{ data: existing }, { data: profile }] = await Promise.all([
-      admin
-        .from('lesson_stars')
-        .select('topic_id, slides_done, practice_done, practice_solved, homework_done')
-        .eq('user_id', user.id)
-        .eq('topic_id', topicId)
-        .maybeSingle(),
-      admin
-        .from('profiles')
-        .select('xp, streak_days, best_streak, last_active_date, badges')
-        .eq('id', user.id)
-        .single(),
-    ]);
+    const [{ data: existing }, { data: profile }, { count: topicHwCount }] =
+      await Promise.all([
+        admin
+          .from('lesson_stars')
+          .select('topic_id, slides_done, practice_done, practice_solved, homework_done')
+          .eq('user_id', user.id)
+          .eq('topic_id', topicId)
+          .maybeSingle(),
+        admin
+          .from('profiles')
+          .select('xp, streak_days, best_streak, last_active_date, badges')
+          .eq('id', user.id)
+          .single(),
+        admin
+          .from('homework_tasks')
+          .select('id', { count: 'exact', head: true })
+          .eq('topic_id', topicId),
+      ]);
 
     const prev: TopicStarProgress = {
       topic_id: topicId,
@@ -159,8 +164,11 @@ export async function POST(request: Request) {
       awardedXp += XP_REWARDS.homework_done;
     }
 
-    const wasPerfect = prev.slides_done && prev.practice_done && prev.homework_done;
-    const isPerfect = next.slides_done && next.practice_done && next.homework_done;
+    const topicHasHw = (topicHwCount || 0) > 0;
+    const wasPerfect =
+      prev.slides_done && prev.practice_done && (!topicHasHw || prev.homework_done);
+    const isPerfect =
+      next.slides_done && next.practice_done && (!topicHasHw || next.homework_done);
     if (!wasPerfect && isPerfect) {
       awardedXp += XP_REWARDS.perfect_lesson_bonus;
     }
@@ -205,24 +213,37 @@ export async function POST(request: Request) {
     const nextBestStreak = Math.max(Number(profile?.best_streak || 0), nextStreak);
     const nextXp = Number(profile?.xp || 0) + awardedXp;
 
-    // Считаем все достижения ученика
+    // Считаем все достижения ученика с учётом тем без ДЗ
     const { data: allRows } = await admin
       .from('lesson_stars')
-      .select('slides_done, practice_done, practice_solved, homework_done')
+      .select('topic_id, slides_done, practice_done, practice_solved, homework_done')
       .eq('user_id', user.id);
 
     const rows = allRows || [];
+    const starTopicIds = rows.map((r) => String(r.topic_id));
+    const { data: hwTopicRows } = starTopicIds.length
+      ? await admin
+          .from('homework_tasks')
+          .select('topic_id')
+          .in('topic_id', starTopicIds)
+      : { data: [] };
+
+    const topicsWithHw = new Set(
+      (hwTopicRows || []).map((h) => String(h.topic_id))
+    );
+
     const totalStars = rows.reduce(
       (acc, r) =>
         acc +
         (r.slides_done ? 1 : 0) +
         (r.practice_done ? 1 : 0) +
-        (r.homework_done ? 1 : 0),
+        (topicsWithHw.has(String(r.topic_id)) && r.homework_done ? 1 : 0),
       0
     );
-    const perfectLessons = rows.filter(
-      (r) => r.slides_done && r.practice_done && r.homework_done
-    ).length;
+    const perfectLessons = rows.filter((r) => {
+      const hasHw = topicsWithHw.has(String(r.topic_id));
+      return r.slides_done && r.practice_done && (!hasHw || r.homework_done);
+    }).length;
     const totalSlidesDone = rows.filter((r) => r.slides_done).length;
     const totalPracticeSolved = rows.reduce(
       (acc, r) => acc + Number(r.practice_solved || 0),

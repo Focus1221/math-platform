@@ -36,6 +36,7 @@ interface Props {
   course: Course;
   initialTopics: Topic[];
   initialCompletedIds: string[];
+  topicIdsWithHw?: string[];
   profile: Profile | null;
   classrooms?: ClassroomOption[];
   initialSchedules?: ClassScheduleItem[];
@@ -67,6 +68,7 @@ export default function CourseWorkspace({
   course,
   initialTopics,
   initialCompletedIds,
+  topicIdsWithHw = [],
   profile,
   classrooms = [],
   initialSchedules = [],
@@ -131,6 +133,8 @@ export default function CourseWorkspace({
 
   const tabsNavRef = useRef<HTMLElement | null>(null);
   const teacherMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const hwTopicSet = useMemo(() => new Set(topicIdsWithHw), [topicIdsWithHw]);
 
   useEffect(() => {
     setSoundOn(isSoundEnabled());
@@ -400,7 +404,8 @@ export default function CourseWorkspace({
     const hasPractice =
       Boolean(current?.practice_done) || totalSolved >= PRACTICE_STAR_TARGET;
     const hasHomework = Boolean(current?.homework_done);
-    if (hasSlides && hasPractice && hasHomework) {
+    const topicHasHw = hwTopicSet.has(activeTopic.id);
+    if (hasSlides && hasPractice && (!topicHasHw || hasHomework)) {
       void autoCompleteTopic(activeTopic.id);
     }
   }
@@ -416,7 +421,8 @@ export default function CourseWorkspace({
     );
     markSlidesDone(activeTopic.id);
 
-    if (current?.practice_done && current?.homework_done) {
+    const topicHasHw = hwTopicSet.has(activeTopic.id);
+    if (current?.practice_done && (!topicHasHw || current?.homework_done)) {
       void autoCompleteTopic(activeTopic.id);
     }
   }
@@ -493,12 +499,14 @@ export default function CourseWorkspace({
 
   const activeStars = activeTopic ? starsMap[activeTopic.id] : undefined;
   const isTopicDone = activeTopic ? completedIds.includes(activeTopic.id) : false;
+  const activeHasHw = activeTopic ? hwTopicSet.has(activeTopic.id) : false;
+  const maxStarsCount = activeHasHw ? 3 : 2;
 
   const slidesStar = activeTopic
     ? Boolean(activeStars?.slides_done) || slidesDoneIds.includes(activeTopic.id)
     : false;
   const practiceStar = Boolean(activeStars?.practice_done);
-  const homeworkStar = Boolean(activeStars?.homework_done);
+  const homeworkStar = activeHasHw && Boolean(activeStars?.homework_done);
 
   const solvedCount = Math.min(
     PRACTICE_STAR_TARGET,
@@ -570,7 +578,11 @@ export default function CourseWorkspace({
           icon: '📝',
           label: '3. Сдать ДЗ',
           shortLabel: 'ДЗ',
-          sub: homeworkStar ? 'Сдано' : 'Отправь ответы',
+          sub: activeHasHw
+            ? homeworkStar
+              ? 'Сдано'
+              : 'Отправь ответы'
+            : 'Не задано',
           star: homeworkStar,
         },
       ];
@@ -1129,15 +1141,15 @@ export default function CourseWorkspace({
               {showStarSubs && (
                 <div
                   className={`px-3 py-1.5 sm:py-2.5 rounded-xl text-xs font-extrabold text-center shrink-0 tabular-nums ${
-                    earnedStarsCount === 3
+                    earnedStarsCount === maxStarsCount
                       ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-white shadow-xs'
                       : 'bg-slate-100 text-slate-600'
                   }`}
                   title="Звёзды, собранные в этом уроке"
                 >
-                  {earnedStarsCount === 3
-                    ? '🏆 3 / 3'
-                    : `⭐ ${earnedStarsCount} / 3`}
+                  {earnedStarsCount === maxStarsCount
+                    ? `🏆 ${maxStarsCount} / ${maxStarsCount}`
+                    : `⭐ ${earnedStarsCount} / ${maxStarsCount}`}
                 </div>
               )}
             </nav>

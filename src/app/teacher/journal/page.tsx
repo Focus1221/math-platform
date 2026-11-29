@@ -12,8 +12,32 @@ import JournalClient, {
   type TopicScoreEntry,
 } from '@/components/teacher/JournalClient';
 
-async function JournalContent() {
+const PAGE_SIZE = 1000;
+
+async function fetchAllPages<T>(
+  fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null }>
+): Promise<T[]> {
+  const all: T[] = [];
+  let from = 0;
+
+  while (true) {
+    const { data } = await fetchPage(from, from + PAGE_SIZE - 1);
+    const batch = data || [];
+    all.push(...batch);
+    if (batch.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  return all;
+}
+
+async function JournalContent({
+  searchParams,
+}: {
+  searchParams: Promise<{ course?: string; quarter?: string }>;
+}) {
   await connection();
+  const { course: courseParam, quarter: quarterParam } = await searchParams;
   const supabase = await createServerSupabase();
 
   const {
@@ -64,14 +88,12 @@ async function JournalContent() {
     { data: studentProfiles },
     { data: authUsersData },
     { data: courseRows },
-    { data: topicRows },
-    { data: taskRows },
-    { data: progressRows },
-    { data: submissionRows },
-    { data: cardRows }
-    
+    { data: cardRows },
   ] = await Promise.all([
-    admin.from('classrooms').select('id, name, join_code, grade_number').order('name'),
+    admin
+      .from('classrooms')
+      .select('id, name, join_code, grade_number')
+      .order('name'),
     admin
       .from('profiles')
       .select('id, full_name, classroom_id')
@@ -80,47 +102,100 @@ async function JournalContent() {
     admin.auth.admin.listUsers({ perPage: 1000 }),
     admin.from('courses').select('id, title, grade_number').order('grade_number'),
     admin
-      .from('topics')
-      .select('id, course_id, order_index, quarter, title, is_assessment')
-      .order('order_index'),
-    admin.from('homework_tasks').select('id, topic_id, points'),
-    admin
-      .from('topic_progress')
-      .select('student_id, topic_id, completed, sim_correct_count'),
-    admin.from('submissions').select('student_id, task_id, score'),
-    admin
-  .from('student_access_cards')
-  .select('student_id, login_username, pin_code'),
+      .from('student_access_cards')
+      .select('student_id, login_username, pin_code'),
   ]);
+
+  const courses = (courseRows as JournalCourse[]) || [];
+  const activeCourseId =
+    courses.find((c) => c.id === courseParam)?.id || courses[0]?.id || '';
+  const parsedQuarter = Number(quarterParam);
+  const activeQuarter =
+    parsedQuarter >= 1 && parsedQuarter <= 4 ? parsedQuarter : 1;
+
+  const { data: topicRows } = activeCourseId
+    ? await admin
+        .from('topics')
+        .select('id, course_id, order_index, quarter, title, is_assessment')
+        .eq('course_id', activeCourseId)
+        .eq('quarter', activeQuarter)
+        .order('order_index')
+    : { data: [] };
+
+  const quarterTopics = topicRows || [];
+  const topicIds = quarterTopics.map((t) => t.id);
+
+  const [taskRows, progressRows] = await Promise.all([
+    topicIds.length > 0
+      ? fetchAllPages<{ id: string; topic_id: string; points: number }>(
+          (from, to) =>
+            admin
+              .from('homework_tasks')
+              .select('id, topic_id, points')
+              .in('topic_id', topicIds)
+              .order('id')
+              .range(from, to)
+        )
+      : Promise.resolve([]),
+    topicIds.length > 0
+      ? fetchAllPages<ProgressEntry>((from, to) =>
+          admin
+            .from('topic_progress')
+            .select('student_id, topic_id, completed, sim_correct_count')
+            .in('topic_id', topicIds)
+            .order('student_id')
+            .order('topic_id')
+            .range(from, to)
+        )
+      : Promise.resolve([]),
+  ]);
+
+  const taskIds = taskRows.map((t) => t.id);
+  const submissionRows =
+    taskIds.length > 0
+      ? await fetchAllPages<{
+          id: string;
+          student_id: string;
+          task_id: string;
+          score: number;
+        }>((from, to) =>
+          admin
+            .from('submissions')
+            .select('id, student_id, task_id, score')
+            .in('task_id', taskIds)
+            .order('id')
+            .range(from, to)
+        )
+      : [];
 
   const emailMap = new Map<string, string>();
   for (const u of authUsersData?.users || []) {
     if (u.email) emailMap.set(u.id, u.email);
   }
 
- const cardMap = new Map<string, { login_username: string; pin_code: string }>();
-for (const c of cardRows || []) {
-  cardMap.set(c.student_id, {
-    login_username: c.login_username,
-    pin_code: c.pin_code,
-  });
-}
+  const cardMap = new Map<string, { login_username: string; pin_code: string }>();
+  for (const c of cardRows || []) {
+    cardMap.set(c.student_id, {
+      login_username: c.login_username,
+      pin_code: c.pin_code,
+    });
+  }
 
-const students: StudentRow[] = (studentProfiles || []).map((p) => {
-  const card = cardMap.get(p.id);
-  return {
-    id: p.id,
-    full_name: p.full_name || 'Ученик',
-    email: emailMap.get(p.id) || '',
-    classroom_id: p.classroom_id || null,
-    login_username: card?.login_username || null,
-    pin_code: card?.pin_code || null,
-  };
-});
+  const students: StudentRow[] = (studentProfiles || []).map((p) => {
+    const card = cardMap.get(p.id);
+    return {
+      id: p.id,
+      full_name: p.full_name || 'Ученик',
+      email: emailMap.get(p.id) || '',
+      classroom_id: p.classroom_id || null,
+      login_username: card?.login_username || null,
+      pin_code: card?.pin_code || null,
+    };
+  });
 
   const taskTopicMap = new Map<string, string>();
   const topicMaxPoints = new Map<string, number>();
-  for (const task of taskRows || []) {
+  for (const task of taskRows) {
     taskTopicMap.set(task.id, task.topic_id);
     topicMaxPoints.set(
       task.topic_id,
@@ -128,13 +203,13 @@ const students: StudentRow[] = (studentProfiles || []).map((p) => {
     );
   }
 
-  const topics: JournalTopic[] = (topicRows || []).map((t) => ({
+  const topics: JournalTopic[] = quarterTopics.map((t) => ({
     ...t,
     maxPoints: topicMaxPoints.get(t.id) || 0,
   }));
 
   const topicScores: TopicScoreEntry[] = [];
-  for (const sub of submissionRows || []) {
+  for (const sub of submissionRows) {
     const topicId = taskTopicMap.get(sub.task_id);
     if (topicId) {
       topicScores.push({
@@ -149,15 +224,21 @@ const students: StudentRow[] = (studentProfiles || []).map((p) => {
     <JournalClient
       initialClassrooms={(classRows as ClassroomRow[]) || []}
       initialStudents={students}
-      courses={(courseRows as JournalCourse[]) || []}
+      courses={courses}
+      activeCourseId={activeCourseId}
+      activeQuarter={activeQuarter}
       topics={topics}
-      progressList={(progressRows as ProgressEntry[]) || []}
+      progressList={progressRows}
       topicScores={topicScores}
     />
   );
 }
 
-export default function TeacherJournalPage() {
+export default function TeacherJournalPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ course?: string; quarter?: string }>;
+}) {
   return (
     <Suspense
       fallback={
@@ -166,7 +247,7 @@ export default function TeacherJournalPage() {
         </div>
       }
     >
-      <JournalContent />
+      <JournalContent searchParams={searchParams} />
     </Suspense>
   );
 }

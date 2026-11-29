@@ -3,7 +3,22 @@ import { createServerSupabase } from '@/lib/supabase/server';
 import { createAdminSupabase } from '@/lib/supabase/admin';
 
 function normalizeAnswer(val: string): string {
-  return val.trim().replace(/\s+/g, '').replace(/\./g, ',').toLowerCase();
+  const normalized = val
+    .trim()
+    .toLowerCase()
+    .replace(/[−–—]/g, '-')
+    .replace(/[·×*]/g, '*')
+    .replace(/\./g, ',')
+    .replace(/[%°]/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([/,+\-*=()])\s*/g, '$1');
+
+  // Сохраняем один пробел в смешанных числах (напр. "1 1/2" или "-2 3/4")
+  if (/^-?\d+\s+\d+\/\d+$/.test(normalized)) {
+    return normalized.replace(/\s+/, ' ');
+  }
+
+  return normalized.replace(/\s+/g, '');
 }
 
 export async function POST(request: Request) {
@@ -20,10 +35,20 @@ export async function POST(request: Request) {
     const body = await request.json();
     const taskId = String(body.taskId || '');
     const answerText = String(body.answerText || '');
-    const photoPath = body.photoPath ? String(body.photoPath) : null;
+    const photoPath = body.photoPath ? String(body.photoPath).trim() : null;
 
     if (!taskId) {
       return NextResponse.json({ error: 'Не указан ID задания' }, { status: 400 });
+    }
+
+    if (
+      photoPath &&
+      (!photoPath.startsWith(`${user.id}/`) || photoPath.includes('..'))
+    ) {
+      return NextResponse.json(
+        { error: 'Недопустимый путь к файлу фотографии' },
+        { status: 403 }
+      );
     }
 
     const admin = createAdminSupabase();

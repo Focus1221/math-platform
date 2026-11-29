@@ -55,7 +55,6 @@ import {
   IconRuler,
   IconSave,
   IconShade,
-  IconShapes,
   IconSplit,
   IconTrash,
   IconUndo,
@@ -66,6 +65,11 @@ interface LaserSample {
   x: number;
   y: number;
   t: number;
+}
+
+interface StoredBoardSnapshot {
+  pageIdx: number;
+  pages: { id: string; bg: BoardBg; elements: BoardElement[] }[];
 }
 
 type OpenPopover = 'none' | 'shapes' | 'geo' | 'style' | 'bg';
@@ -92,6 +96,10 @@ const BG_LIST: { id: BoardBg; label: string; Icon: typeof IconGrid }[] = [
   { id: 'plain', label: 'Чистый лист', Icon: IconPlain },
 ];
 
+function getBoardStorageKey(topicId?: string | null): string {
+  return `mathhub_board_v1_${topicId || 'global'}`;
+}
+
 export default function BoardDrawOverlay({
   onExitBoard,
   topic = null,
@@ -112,7 +120,7 @@ export default function BoardDrawOverlay({
   const [tool, setTool] = useState<BoardTool>('pen');
   const [lastShapeTool, setLastShapeTool] = useState<BoardTool>('line');
   const [color, setColor] = useState<string>('#2563EB');
-  const [width, setWidth] = useState<number>(4);
+  const [width, setWidth] = useState<number>(3);
   const [snapToGrid, setSnapToGrid] = useState<boolean>(true);
   const [showMeasurements, setShowMeasurements] = useState<boolean>(true);
   const [shadeOpen, setShadeOpen] = useState<boolean>(false);
@@ -147,10 +155,72 @@ export default function BoardDrawOverlay({
   const pagesRef = useRef(pages);
   const safePageIdxRef = useRef(safePageIdx);
 
+  const boardStorageKey = getBoardStorageKey(topic?.id);
+  const loadedStorageKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
     pagesRef.current = pages;
     safePageIdxRef.current = safePageIdx;
   }, [pages, safePageIdx]);
+
+  // Восстановление сохранённых листов доски при открытии или смене темы
+  useEffect(() => {
+    loadedStorageKeyRef.current = null;
+    try {
+      const raw = window.localStorage.getItem(boardStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<StoredBoardSnapshot>;
+        if (Array.isArray(parsed.pages) && parsed.pages.length > 0) {
+          const restored: BoardPage[] = parsed.pages.slice(0, 10).map((p, idx) => ({
+            id: typeof p.id === 'string' ? p.id : `page-restored-${idx}`,
+            bg:
+              p.bg === 'grid' ||
+              p.bg === 'coords' ||
+              p.bg === 'chalk' ||
+              p.bg === 'plain'
+                ? p.bg
+                : 'grid',
+            elements: Array.isArray(p.elements) ? p.elements : [],
+            undoStack: [],
+            redoStack: [],
+          }));
+          setPages(restored);
+          setPageIdx(
+            Math.min(
+              Math.max(0, Number(parsed.pageIdx) || 0),
+              restored.length - 1
+            )
+          );
+          loadedStorageKeyRef.current = boardStorageKey;
+          return;
+        }
+      }
+    } catch {
+      // Игнорируем повреждённый кэш или ограничения приватного режима
+    }
+
+    setPages([createEmptyPage('grid')]);
+    setPageIdx(0);
+    loadedStorageKeyRef.current = boardStorageKey;
+  }, [boardStorageKey]);
+
+  // Автосохранение листов доски при каждом изменении
+  useEffect(() => {
+    if (loadedStorageKeyRef.current !== boardStorageKey) return;
+    try {
+      const snapshot: StoredBoardSnapshot = {
+        pageIdx: safePageIdx,
+        pages: pages.map((p) => ({
+          id: p.id,
+          bg: p.bg,
+          elements: p.elements,
+        })),
+      };
+      window.localStorage.setItem(boardStorageKey, JSON.stringify(snapshot));
+    } catch {
+      // Игнорируем переполнение localStorage
+    }
+  }, [pages, safePageIdx, boardStorageKey]);
 
   useEffect(() => {
     onLayoutChange?.(viewMode);
@@ -244,12 +314,10 @@ export default function BoardDrawOverlay({
         ? getCoordOrigin(rect.width, rect.height)
         : null;
 
-    // 1. Живой координатный прицел на осях X/Y
     if (coordOrigin && hoverCoordRef.current && !activeDraftRef.current) {
       drawCoordHoverCursor(ctx, hoverCoordRef.current, coordOrigin);
     }
 
-    // 2. Рисуемый прямо сейчас элемент с живыми размерами (Smart HUD)
     if (activeDraftRef.current) {
       drawBoardElement(ctx, activeDraftRef.current, {
         coordOrigin,
@@ -258,7 +326,6 @@ export default function BoardDrawOverlay({
       });
     }
 
-    // 3. След лазерной указки
     const now = performance.now();
     const lifetimeMs = 1100;
     laserTrailRef.current = laserTrailRef.current.filter(
@@ -590,7 +657,6 @@ export default function BoardDrawOverlay({
   function handlePointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
     const basePt = getRelativePoint(e);
 
-    // Живой прицел координат (x; y) при наведении на Оси XY
     if (!pointerDownRef.current) {
       if (
         viewMode !== 'glass' &&
@@ -930,12 +996,9 @@ export default function BoardDrawOverlay({
         </div>
       )}
 
-      {/* ==========================================================
-          ВЕРХНИЕ ОСТРОВКИ: Режим + Фон + Листы  |  Сохранение + Выход
-          ========================================================== */}
+      {/* ВЕРХНИЕ ОСТРОВКИ: Режим + Фон + Листы | Сохранение + Выход */}
       {!chromeHidden && (
         <div className="absolute top-3 inset-x-3 z-30 flex items-start justify-between gap-2 pointer-events-none print:hidden select-none">
-          {/* Левый островок */}
           <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
             <div className="mb-pill inline-flex items-center p-1 rounded-2xl border backdrop-blur-md">
               {(
@@ -1051,7 +1114,6 @@ export default function BoardDrawOverlay({
             )}
           </div>
 
-          {/* Правый островок */}
           <div className="flex items-center gap-1.5 pointer-events-auto shrink-0">
             <div className="mb-pill h-10 p-1 rounded-2xl border backdrop-blur-md inline-flex items-center gap-1">
               <button
@@ -1122,11 +1184,9 @@ export default function BoardDrawOverlay({
         </button>
       )}
 
-      {/* ==========================================================
-          НИЖНИЙ УМНЫЙ ДОК С ПОДПИСЯМИ И ЖИВЫМ ЦВЕТОМ ИНСТРУМЕНТОВ
-          ========================================================== */}
+      {/* НИЖНИЙ УМНЫЙ ДОК С ПОДПИСЯМИ */}
       {!chromeHidden && (
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 max-w-[97vw] pointer-events-auto print:hidden select-none">
+        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 max-w-[97vw] pointer-events-auto print:hidden select-none">
           <div className="relative">
             {/* POPOVER: Фигуры + Сетка + Авторазмеры */}
             {openPopover === 'shapes' && (
@@ -1336,7 +1396,7 @@ export default function BoardDrawOverlay({
                     setTool('cursor');
                     setOpenPopover('none');
                   }}
-                  className={`h-11 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition ${
+                  className={`h-12 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-1 transition ${
                     tool === 'cursor' ? 'mb-btn-active' : 'mb-btn'
                   }`}
                 >
@@ -1347,7 +1407,6 @@ export default function BoardDrawOverlay({
                 </button>
               )}
 
-              {/* Ручка с живым индикатором текущего цвета */}
               <button
                 type="button"
                 title="Ручка (P)"
@@ -1356,7 +1415,7 @@ export default function BoardDrawOverlay({
                   setTool('pen');
                   setOpenPopover('none');
                 }}
-                className={`relative h-11 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition ${
+                className={`relative h-12 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-1 transition ${
                   tool === 'pen' ? 'mb-btn-active' : 'mb-btn'
                 }`}
               >
@@ -1370,7 +1429,6 @@ export default function BoardDrawOverlay({
                 />
               </button>
 
-              {/* Маркер-выделитель */}
               <button
                 type="button"
                 title="Выделитель (H)"
@@ -1379,7 +1437,7 @@ export default function BoardDrawOverlay({
                   setTool('highlighter');
                   setOpenPopover('none');
                 }}
-                className={`h-11 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition ${
+                className={`h-12 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-1 transition ${
                   tool === 'highlighter' ? 'mb-btn-active' : 'mb-btn'
                 }`}
               >
@@ -1389,7 +1447,6 @@ export default function BoardDrawOverlay({
                 </span>
               </button>
 
-              {/* Лазер */}
               <button
                 type="button"
                 title="Лазерная указка (L)"
@@ -1398,7 +1455,7 @@ export default function BoardDrawOverlay({
                   setTool('laser');
                   setOpenPopover('none');
                 }}
-                className={`h-11 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition ${
+                className={`h-12 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-1 transition ${
                   tool === 'laser' ? 'mb-btn-active' : 'mb-btn'
                 }`}
               >
@@ -1408,7 +1465,6 @@ export default function BoardDrawOverlay({
                 </span>
               </button>
 
-              {/* Фигуры + умные размеры */}
               <button
                 type="button"
                 title="Фигуры и авто-размеры"
@@ -1416,7 +1472,7 @@ export default function BoardDrawOverlay({
                   playSound('click');
                   setOpenPopover((p) => (p === 'shapes' ? 'none' : 'shapes'));
                 }}
-                className={`relative h-11 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition ${
+                className={`relative h-12 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-1 transition ${
                   isShapeActive || openPopover === 'shapes'
                     ? 'mb-btn-active'
                     : 'mb-btn'
@@ -1428,7 +1484,6 @@ export default function BoardDrawOverlay({
                 </span>
               </button>
 
-              {/* Ластик */}
               <button
                 type="button"
                 title="Ластик (E)"
@@ -1437,7 +1492,7 @@ export default function BoardDrawOverlay({
                   setTool('eraser');
                   setOpenPopover('none');
                 }}
-                className={`h-11 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition ${
+                className={`h-12 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-1 transition ${
                   tool === 'eraser' ? 'mb-btn-active' : 'mb-btn'
                 }`}
               >
@@ -1449,7 +1504,6 @@ export default function BoardDrawOverlay({
 
               <div className="mb-divider w-px h-7 mx-0.5" />
 
-              {/* Приборы: линейка, транспортир, циркуль, шторка */}
               <button
                 type="button"
                 title="Линейка, транспортир, циркуль и шторка"
@@ -1457,7 +1511,7 @@ export default function BoardDrawOverlay({
                   playSound('click');
                   setOpenPopover((p) => (p === 'geo' ? 'none' : 'geo'));
                 }}
-                className={`relative h-11 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition ${
+                className={`relative h-12 px-2 sm:px-2.5 rounded-xl flex flex-col items-center justify-center gap-1 transition ${
                   openPopover === 'geo' || geoActiveCount > 0
                     ? 'mb-btn-active'
                     : 'mb-btn'
@@ -1479,7 +1533,6 @@ export default function BoardDrawOverlay({
 
               <div className="mb-divider w-px h-7 mx-0.5" />
 
-              {/* Быстрые цвета (ПК) + кнопка «Цвет и толщина S/M/L» */}
               <div className="hidden sm:flex items-center gap-1.5 px-1">
                 {quickColors.map((c) => {
                   const active = color === c;
@@ -1521,7 +1574,7 @@ export default function BoardDrawOverlay({
                   playSound('click');
                   setOpenPopover((p) => (p === 'style' ? 'none' : 'style'));
                 }}
-                className={`h-11 px-2.5 rounded-xl flex items-center gap-1.5 text-xs font-extrabold transition ${
+                className={`h-12 px-2.5 rounded-xl flex items-center gap-1.5 text-xs font-extrabold transition ${
                   openPopover === 'style' ? 'mb-btn-active' : 'mb-btn'
                 }`}
               >
@@ -1538,7 +1591,6 @@ export default function BoardDrawOverlay({
 
               <div className="mb-divider w-px h-7 mx-0.5" />
 
-              {/* Отмена / Вернуть / Очистить */}
               <button
                 type="button"
                 disabled={!canUndo}

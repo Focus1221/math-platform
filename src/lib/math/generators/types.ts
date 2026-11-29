@@ -1,0 +1,106 @@
+import type { SlideVisual } from '@/types/db';
+
+export type TaskDifficulty = 'base' | 'standard' | 'pro';
+
+export interface GeneratedTask {
+  /** Уникальная подпись задачи для защиты от повторов подряд */
+  signature: string;
+  /** Тип ввода: текстовый/числовой ответ или выбор кнопкой в 1 тап */
+  kind: 'input' | 'choice';
+  /** Условие (поддерживает Markdown и $LaTeX$) */
+  prompt: string;
+  /** Варианты ответа для kind === 'choice' */
+  options?: string[];
+  /** Эталонный ответ для отображения */
+  answer: string;
+  /** Дополнительные засчитываемые записи (напр. несокращённая дробь или точка вместо запятой) */
+  acceptedAnswers?: string[];
+  /** Подсказка в поле ввода */
+  placeholder?: string;
+  /** Наводящая подсказка */
+  hint: string;
+  /** Пошаговый разбор именно для этих чисел */
+  steps: string[];
+  /** Необязательная SVG-схема к условию */
+  visual?: SlideVisual | null;
+  /** Короткая метка навыка */
+  skillLabel: string;
+}
+
+export interface MathRng {
+  int(min: number, max: number): number;
+  pick<T>(items: readonly T[]): T;
+  shuffle<T>(items: readonly T[]): T[];
+}
+
+export type TopicGeneratorFn = (
+  difficulty: TaskDifficulty,
+  rng: MathRng
+) => GeneratedTask;
+
+export interface GeneratorEntry {
+  id: string;
+  title: string;
+  quarter: 1 | 2 | 3 | 4;
+  generate: TopicGeneratorFn;
+}
+
+export function createRng(seed?: number): MathRng {
+  let state = seed !== undefined ? seed >>> 0 : 0;
+
+  const nextFloat = () => {
+    if (seed === undefined) return Math.random();
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  return {
+    int(min: number, max: number): number {
+      const lo = Math.ceil(Math.min(min, max));
+      const hi = Math.floor(Math.max(min, max));
+      return Math.floor(nextFloat() * (hi - lo + 1)) + lo;
+    },
+    pick<T>(items: readonly T[]): T {
+      return items[Math.floor(nextFloat() * items.length)];
+    },
+    shuffle<T>(items: readonly T[]): T[] {
+      const copy = [...items];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(nextFloat() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy;
+    },
+  };
+}
+
+export function normalizeTaskAnswer(val: string): string {
+  const normalized = val
+    .trim()
+    .toLowerCase()
+    .replace(/[−–—]/g, '-')
+    .replace(/[·×*]/g, '*')
+    .replace(/\./g, ',')
+    .replace(/[%°]/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([/,+\-*=()])\s*/g, '$1');
+
+  if (/^-?\d+\s+\d+\/\d+$/.test(normalized)) {
+    return normalized.replace(/\s+/, ' ');
+  }
+
+  return normalized.replace(/\s+/g, '');
+}
+
+export function isTaskAnswerCorrect(
+  userInput: string,
+  task: GeneratedTask
+): boolean {
+  const normInput = normalizeTaskAnswer(userInput);
+  if (!normInput) return false;
+
+  const validList = [task.answer, ...(task.acceptedAnswers || [])];
+  return validList.some((ans) => normalizeTaskAnswer(ans) === normInput);
+}

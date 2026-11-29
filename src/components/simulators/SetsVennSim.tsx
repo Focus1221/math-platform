@@ -72,6 +72,15 @@ interface VennTask {
   expected: number[];
 }
 
+const INITIAL_VENN_TASK: VennTask = {
+  aOnly: [2, 4, 8],
+  both: [6, 12],
+  bOnly: [3, 9, 15],
+  all: [2, 3, 4, 6, 8, 9, 12, 15],
+  targetOp: 'inter',
+  expected: [6, 12],
+};
+
 function makeVennTask(): VennTask {
   const pool = Array.from({ length: 19 }, (_, i) => i + 1);
   for (let i = pool.length - 1; i > 0; i--) {
@@ -101,7 +110,7 @@ export default function SetsVennSim({ onResult }: Props) {
   const [mode, setMode] = useState<'explore' | 'trainer'>('explore');
   const [op, setOp] = useState<SetOp>('inter');
 
-  const [task, setTask] = useState<VennTask>(() => makeVennTask());
+  const [task, setTask] = useState<VennTask>(INITIAL_VENN_TASK);
   const [selected, setSelected] = useState<number[]>([]);
   const [checked, setChecked] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);

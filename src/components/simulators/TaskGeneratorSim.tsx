@@ -1,246 +1,91 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import MathInput from '@/components/ui/MathInput';
-import { gcd, lcm, randInt } from '@/lib/math/utils';
-
-type GenCategory =
-  | 'natural'
-  | 'arithmetic'
-  | 'expressions'
-  | 'equations'
-  | 'powers'
-  | 'fractions_calc'
-  | 'decimals'
-  | 'percents';
-
-interface GenTask {
-  prompt: string;
-  answer: string;
-  altAnswer?: string;
-  placeholder?: string;
-  hint: string;
-}
-
-const CAT_LABELS: Record<GenCategory, string> = {
-  natural: 'Натуральные числа',
-  arithmetic: 'Арифметика и порядок действий',
-  expressions: 'Буквенные выражения',
-  equations: 'Уравнения',
-  powers: 'Степени',
-  fractions_calc: 'Обыкновенные дроби',
-  decimals: 'Десятичные дроби',
-  percents: 'Проценты',
-};
-
-const INITIAL_TASKS: Record<GenCategory, GenTask> = {
-  natural: {
-    prompt: 'Запиши наименьшее чётное число, которое строго больше числа 48:',
-    answer: '50',
-    hint: 'Чётные числа оканчиваются на 0, 2, 4, 6, 8. Проверь числа сразу после 48.',
-  },
-  arithmetic: {
-    prompt: 'Найди значение выражения (соблюдай порядок действий): 14 + 6 · 4',
-    answer: '38',
-    hint: 'Сначала умножение: 6 · 4 = 24, затем сложение: 14 + 24.',
-  },
-  expressions: {
-    prompt: 'Упрости выражение 3x + 4x и найди его значение при x = 5:',
-    answer: '35',
-    hint: 'Сложи коэффициенты: (3 + 4) · x = 7x, затем умножь 7 на 5.',
-  },
-  equations: {
-    prompt: 'Реши уравнение: x + 18 = 45',
-    answer: '27',
-    hint: 'Чтобы найти неизвестное слагаемое, из суммы 45 вычти 18.',
-  },
-  powers: {
-    prompt: 'Вычисли значение степени: 5²',
-    answer: '25',
-    hint: '5² означает умножить 5 само на себя 2 раза.',
-  },
-  fractions_calc: {
-    prompt: 'Сложи дроби и (если нужно) сократи ответ: 1/8 + 3/8',
-    placeholder: 'Например: 3/4 или 2',
-    answer: '1/2',
-    altAnswer: '4/8',
-    hint: 'Сложи числители (1 + 3 = 4), затем сократи дробь 4/8 на 4.',
-  },
-  decimals: {
-    prompt: 'Вычисли сумму: 2,4 + 1,5',
-    placeholder: 'Например: 4,7',
-    answer: '3,9',
-    altAnswer: '3.9',
-    hint: 'Запиши запятую под запятой и сложи разряды: 2,4 + 1,5.',
-  },
-  percents: {
-    prompt: 'Найди 25% от числа 80:',
-    answer: '20',
-    hint: 'Раздели 80 на 100 (1% = 0,8) и умножь на 25.',
-  },
-};
-
-function resolveCategory(simType: string): GenCategory {
-  return simType in CAT_LABELS ? (simType as GenCategory) : 'arithmetic';
-}
-
-function generateMathTask(cat: GenCategory, diff: 'base' | 'pro'): GenTask {
-  const pro = diff === 'pro';
-
-  if (cat === 'natural') {
-    const n = pro ? randInt(120, 998) : randInt(12, 98);
-    const nextEven = n % 2 === 0 ? n + 2 : n + 1;
-    return {
-      prompt: `Запиши наименьшее чётное число, которое строго больше числа ${n}:`,
-      answer: String(nextEven),
-      hint: `Чётные числа оканчиваются на 0, 2, 4, 6, 8. Проверь числа сразу после ${n}.`,
-    };
-  }
-
-  if (cat === 'expressions') {
-    const a = randInt(2, pro ? 9 : 5);
-    const b = randInt(2, pro ? 8 : 5);
-    const x = randInt(2, pro ? 12 : 7);
-    return {
-      prompt: `Упрости выражение ${a}x + ${b}x и найди его значение при x = ${x}:`,
-      answer: String((a + b) * x),
-      hint: `Сложи коэффициенты: (${a} + ${b}) · x = ${a + b}x, затем умножь ${a + b} на ${x}.`,
-    };
-  }
-
-  if (cat === 'equations') {
-    if (!pro) {
-      const x = randInt(4, 35);
-      const a = randInt(12, 49);
-      return {
-        prompt: `Реши уравнение: x + ${a} = ${x + a}`,
-        answer: String(x),
-        hint: `Чтобы найти неизвестное слагаемое, из суммы ${x + a} вычти ${a}.`,
-      };
-    }
-    const x = randInt(3, 18);
-    const k = randInt(2, 7);
-    const b = randInt(5, 25);
-    const rhs = k * x - b;
-    return {
-      prompt: `Реши уравнение: ${k} · x − ${b} = ${rhs}`,
-      answer: String(x),
-      hint: `Шаг 1: ${k}x = ${rhs} + ${b} = ${k * x}. Шаг 2: раздели ${k * x} на ${k}.`,
-    };
-  }
-
-  if (cat === 'powers') {
-    const base = randInt(2, pro ? 9 : 6);
-    const exp = pro ? randInt(2, 3) : 2;
-    return {
-      prompt: `Вычисли значение степени: ${base}${exp === 2 ? '²' : '³'}`,
-      answer: String(Math.pow(base, exp)),
-      hint: `${base}${exp === 2 ? '²' : '³'} означает умножить ${base} само на себя ${exp} раза.`,
-    };
-  }
-
-  if (cat === 'fractions_calc') {
-    if (!pro) {
-      const d = randInt(4, 12);
-      const a = randInt(1, d - 1);
-      const b = randInt(1, d - 1);
-      const sum = a + b;
-      const g = gcd(sum, d);
-      const ans = d / g === 1 ? String(sum / g) : `${sum / g}/${d / g}`;
-      return {
-        prompt: `Сложи дроби и (если нужно) сократи ответ: ${a}/${d} + ${b}/${d}`,
-        placeholder: 'Например: 3/4 или 2',
-        answer: ans,
-        altAnswer: `${sum}/${d}`,
-        hint: `Сложи числители (${a} + ${b} = ${sum}), затем сократи дробь ${sum}/${d} на ${g}.`,
-      };
-    }
-    const d1 = [2, 3, 4, 5, 6][randInt(0, 4)];
-    const d2 = [3, 4, 5, 6, 8][randInt(0, 4)];
-    const a = randInt(1, d1 - 1);
-    const b = randInt(1, d2 - 1);
-    const L = lcm(d1, d2);
-    const top = a * (L / d1) + b * (L / d2);
-    const g = gcd(top, L);
-    const ans = L / g === 1 ? String(top / g) : `${top / g}/${L / g}`;
-    return {
-      prompt: `Вычисли (ответ запиши дробью a/b): ${a}/${d1} + ${b}/${d2}`,
-      placeholder: 'Например: 5/6',
-      answer: ans,
-      altAnswer: `${top}/${L}`,
-      hint: `НОК(${d1}, ${d2}) = ${L}. Получаем ${a * (L / d1)}/${L} + ${b * (L / d2)}/${L} = ${top}/${L}.`,
-    };
-  }
-
-  if (cat === 'decimals') {
-    if (!pro) {
-      const a = randInt(12, 85) / 10;
-      const b = randInt(11, 65) / 10;
-      const ans = Number((a + b).toFixed(2));
-      return {
-        prompt: `Вычисли сумму: ${String(a).replace('.', ',')} + ${String(b).replace('.', ',')}`,
-        placeholder: 'Например: 4,7',
-        answer: String(ans).replace('.', ','),
-        altAnswer: String(ans),
-        hint: `Запиши запятую под запятой и сложи разряды: ${a} + ${b}.`,
-      };
-    }
-    const a = randInt(12, 45) / 10;
-    const b = randInt(2, 9);
-    const ans = Number((a * b).toFixed(2));
-    return {
-      prompt: `Умножь: ${String(a).replace('.', ',')} · ${b}`,
-      placeholder: 'Например: 12,5',
-      answer: String(ans).replace('.', ','),
-      altAnswer: String(ans),
-      hint: `Умножь ${Math.round(a * 10)} на ${b}, затем отдели запятой 1 знак справа.`,
-    };
-  }
-
-  if (cat === 'percents') {
-    const p = pro ? [15, 25, 35, 40, 60][randInt(0, 4)] : [10, 20, 25, 50][randInt(0, 3)];
-    const base = randInt(2, 9) * 20;
-    return {
-      prompt: `Найди ${p}% от числа ${base}:`,
-      answer: String((base * p) / 100),
-      hint: `Раздели ${base} на 100 (1% = ${base / 100}) и умножь на ${p}.`,
-    };
-  }
-
-  const a = randInt(4, pro ? 18 : 10);
-  const b = randInt(2, pro ? 9 : 6);
-  const c = randInt(5, pro ? 40 : 20);
-  return {
-    prompt: `Найди значение выражения (соблюдай порядок действий): ${c} + ${a} · ${b}`,
-    answer: String(c + a * b),
-    hint: `Сначала умножение: ${a} · ${b} = ${a * b}, затем сложение: ${c} + ${a * b}.`,
-  };
-}
+import MathMarkdown from '@/components/lesson/MathMarkdown';
+import SlideVisualBox from '@/components/lesson/SlideVisualBox';
+import { playSound } from '@/lib/audio/sound';
+import {
+  ALL_GENERATORS,
+  GENERATOR_LIST,
+  generateFreshTask,
+  isTaskAnswerCorrect,
+  resolveGeneratorIdForTopic,
+  type GeneratedTask,
+  type TaskDifficulty,
+} from '@/lib/math/generators';
+import type { Topic } from '@/types/db';
 
 interface Props {
-  initialSimType: string;
+  initialSimType?: string;
+  topic?: Topic | null;
   onResult: (isCorrect: boolean) => void;
 }
 
-export default function TaskGeneratorSim({ initialSimType, onResult }: Props) {
-  const [category, setCategory] = useState<GenCategory>(() =>
-    resolveCategory(initialSimType)
-  );
-  const [difficulty, setDifficulty] = useState<'base' | 'pro'>('base');
-  const [task, setTask] = useState<GenTask>(
-    () => INITIAL_TASKS[resolveCategory(initialSimType)]
+const DIFF_META: {
+  id: TaskDifficulty;
+  label: string;
+  icon: string;
+  activeCls: string;
+}[] = [
+  { id: 'base', label: 'База', icon: '🌱', activeCls: 'bg-emerald-600 text-white' },
+  {
+    id: 'standard',
+    label: 'Стандарт',
+    icon: '⚡',
+    activeCls: 'bg-indigo-600 text-white',
+  },
+  { id: 'pro', label: 'Профи', icon: '🔥', activeCls: 'bg-violet-600 text-white' },
+];
+
+const NEXT_DIFF: Record<TaskDifficulty, TaskDifficulty | null> = {
+  base: 'standard',
+  standard: 'pro',
+  pro: null,
+};
+
+function getDeterministicSeed(genId: string, diff: TaskDifficulty): number {
+  const str = `${genId}:${diff}`;
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export default function TaskGeneratorSim({
+  initialSimType = 'arithmetic',
+  topic = null,
+  onResult,
+}: Props) {
+  const resolvedInitialId = resolveGeneratorIdForTopic(topic, initialSimType);
+
+  const [generatorId, setGeneratorId] = useState<string>(resolvedInitialId);
+  const [difficulty, setDifficulty] = useState<TaskDifficulty>('base');
+  const [task, setTask] = useState<GeneratedTask>(() =>
+    generateFreshTask(
+      resolvedInitialId,
+      'base',
+      [],
+      getDeterministicSeed(resolvedInitialId, 'base')
+    )
   );
   const [input, setInput] = useState('');
+  const [pickedChoice, setPickedChoice] = useState<string | null>(null);
+  const [solvedCurrent, setSolvedCurrent] = useState(false);
   const [showHint, setShowHint] = useState(false);
-  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [showSteps, setShowSteps] = useState(false);
+  const [levelStreak, setLevelStreak] = useState(0);
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(
+    null
+  );
 
+  const recentSignaturesRef = useRef<string[]>([task.signature]);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const difficultyRef = useRef(difficulty);
-  const prevSimTypeRef = useRef(initialSimType);
-
-  useEffect(() => {
-    difficultyRef.current = difficulty;
-  }, [difficulty]);
+  const prevTopicKeyRef = useRef<string>(
+    `${topic?.id || ''}:${initialSimType}`
+  );
 
   function clearPendingTimer() {
     if (timerRef.current) {
@@ -253,159 +98,331 @@ export default function TaskGeneratorSim({ initialSimType, onResult }: Props) {
     return () => clearPendingTimer();
   }, []);
 
-  useEffect(() => {
-    if (prevSimTypeRef.current === initialSimType) return;
-    prevSimTypeRef.current = initialSimType;
+  function loadNextTask(
+    nextGenId = generatorId,
+    nextDiff = difficulty,
+    resetStreak = false
+  ) {
     clearPendingTimer();
-    const nextCat = resolveCategory(initialSimType);
-    setCategory(nextCat);
-    setTask(generateMathTask(nextCat, difficultyRef.current));
+    const fresh = generateFreshTask(
+      nextGenId,
+      nextDiff,
+      recentSignaturesRef.current
+    );
+    recentSignaturesRef.current = [
+      ...recentSignaturesRef.current.slice(-14),
+      fresh.signature,
+    ];
+    setTask(fresh);
     setInput('');
+    setPickedChoice(null);
+    setSolvedCurrent(false);
     setShowHint(false);
+    setShowSteps(false);
     setFeedback(null);
-  }, [initialSimType]);
-
-  function nextTask(cat = category, diff = difficulty) {
-    clearPendingTimer();
-    setTask(generateMathTask(cat, diff));
-    setInput('');
-    setShowHint(false);
-    setFeedback(null);
+    if (resetStreak) setLevelStreak(0);
   }
 
-  function submitCurrentAnswer() {
-    clearPendingTimer();
-    const norm = (s: string) =>
-      s
-        .trim()
-        .replace(/\s+/g, '')
-        .replace(/−/g, '-')
-        .replace('.', ',')
-        .toLowerCase();
-    const raw = norm(input);
-    if (!raw) return;
+  // При переключении темы урока подбираем её профильный генератор
+  useEffect(() => {
+    const nextKey = `${topic?.id || ''}:${initialSimType}`;
+    if (prevTopicKeyRef.current === nextKey) return;
+    prevTopicKeyRef.current = nextKey;
 
-    const ok =
-      raw === norm(task.answer) ||
-      (task.altAnswer ? raw === norm(task.altAnswer) : false);
+    const nextGenId = resolveGeneratorIdForTopic(topic, initialSimType);
+    setGeneratorId(nextGenId);
+    setDifficulty('base');
+    recentSignaturesRef.current = [];
+    loadNextTask(nextGenId, 'base', true);
+  }, [topic?.id, topic?.order_index, topic?.quarter, topic?.title, topic?.sim_type, initialSimType]);
+
+  function handleAnswerEvaluation(rawAnswer: string) {
+    if (solvedCurrent) return;
+    clearPendingTimer();
+
+    const ok = isTaskAnswerCorrect(rawAnswer, task);
     onResult(ok);
+
     if (ok) {
-      setFeedback({ ok: true, text: `✓ Верно! Ответ: ${task.answer}. Новый пример...` });
-      timerRef.current = setTimeout(() => nextTask(), 1100);
+      setSolvedCurrent(true);
+      setLevelStreak((s) => s + 1);
+      setFeedback({
+        ok: true,
+        text: `✓ Верно! Ответ: ${task.answer}. Готовим новый пример...`,
+      });
+      timerRef.current = setTimeout(() => {
+        loadNextTask(generatorId, difficulty, false);
+      }, 1450);
     } else {
+      setLevelStreak(0);
       setShowHint(true);
       setFeedback({
         ok: false,
-        text: '✗ Пока неверно. Посмотри подсказку ниже и попробуй ещё раз!',
+        text: '✗ Пока неверно. Посмотри подсказку или открой пошаговый разбор!',
       });
     }
   }
 
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    submitCurrentAnswer();
+  function handleInputSubmit() {
+    if (!input.trim() || solvedCurrent) return;
+    handleAnswerEvaluation(input);
   }
 
+  function handleChoiceClick(option: string) {
+    if (solvedCurrent) return;
+    setPickedChoice(option);
+    handleAnswerEvaluation(option);
+  }
+
+  function handleSwitchGenerator(nextGenId: string) {
+    playSound('click');
+    setGeneratorId(nextGenId);
+    recentSignaturesRef.current = [];
+    loadNextTask(nextGenId, difficulty, true);
+  }
+
+  function handleSwitchDifficulty(nextDiff: TaskDifficulty) {
+    playSound('click');
+    setDifficulty(nextDiff);
+    loadNextTask(generatorId, nextDiff, true);
+  }
+
+  const groupedGenerators = useMemo(() => {
+    const groups: Record<number, typeof GENERATOR_LIST> = { 1: [], 2: [], 3: [], 4: [] };
+    for (const item of GENERATOR_LIST) {
+      groups[item.quarter].push(item);
+    }
+    return groups;
+  }, []);
+
+  const currentEntry = ALL_GENERATORS[generatorId] || ALL_GENERATORS.q1_properties;
+  const nextDifficulty = NEXT_DIFF[difficulty];
+  const nextDiffMeta = nextDifficulty
+    ? DIFF_META.find((d) => d.id === nextDifficulty)
+    : null;
+
   return (
-    <div className="max-w-xl mx-auto space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="max-w-2xl mx-auto space-y-4">
+      {/* Верхняя панель: выбор генератора темы и 3 уровня сложности */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <select
-          value={category}
-          onChange={(e) => {
-            const c = e.target.value as GenCategory;
-            setCategory(c);
-            nextTask(c, difficulty);
-          }}
-          className="px-3 py-1.5 text-xs font-bold bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500"
+          value={generatorId}
+          onChange={(e) => handleSwitchGenerator(e.target.value)}
+          className="flex-1 min-w-0 px-3 py-2 text-xs font-bold bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500"
         >
-          {(Object.entries(CAT_LABELS) as [GenCategory, string][]).map(([k, v]) => (
-            <option key={k} value={k}>
-              Тема: {v}
-            </option>
-          ))}
+          {([1, 2, 3, 4] as const).map((q) =>
+            groupedGenerators[q].length > 0 ? (
+              <optgroup key={q} label={`${q} четверть`}>
+                {groupedGenerators[q].map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {entry.title}
+                  </option>
+                ))}
+              </optgroup>
+            ) : null
+          )}
         </select>
 
-        <div className="inline-flex p-1 bg-white rounded-xl border border-slate-200">
-          <button
-            type="button"
-            onClick={() => {
-              setDifficulty('base');
-              nextTask(category, 'base');
-            }}
-            className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
-              difficulty === 'base' ? 'bg-emerald-500 text-white' : 'text-slate-600'
-            }`}
-          >
-            База
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setDifficulty('pro');
-              nextTask(category, 'pro');
-            }}
-            className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
-              difficulty === 'pro' ? 'bg-indigo-600 text-white' : 'text-slate-600'
-            }`}
-          >
-            Профи
-          </button>
+        <div className="inline-flex p-1 bg-white rounded-xl border border-slate-200 shrink-0">
+          {DIFF_META.map((d) => (
+            <button
+              key={d.id}
+              type="button"
+              onClick={() => handleSwitchDifficulty(d.id)}
+              className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-extrabold transition flex items-center gap-1 ${
+                difficulty === d.id
+                  ? `${d.activeCls} shadow-xs`
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <span>{d.icon}</span>
+              <span>{d.label}</span>
+            </button>
+          ))}
         </div>
       </div>
 
-      <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4 text-center">
-        <p className="text-base sm:text-lg font-extrabold text-slate-900 leading-snug">
-          {task.prompt}
-        </p>
-
-        <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-2 max-w-md mx-auto">
-          <MathInput
-            value={input}
-            onChange={setInput}
-            onSubmit={submitCurrentAnswer}
-            placeholder={task.placeholder || 'Введи ответ...'}
-            className="px-4 py-2.5 text-center text-base font-bold bg-slate-50 border-2 border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500"
-          />
-          <button
-            type="submit"
-            className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-xs transition shrink-0"
-          >
-            Проверить
-          </button>
-        </form>
-
-        {feedback && (
-          <div
-            className={`text-xs sm:text-sm font-semibold ${
-              feedback.ok ? 'text-emerald-600' : 'text-rose-600'
-            }`}
-          >
-            {feedback.text}
+      {/* Предложение поднять уровень сложности после 3 верных ответов подряд */}
+      {levelStreak >= 3 && nextDifficulty && nextDiffMeta && (
+        <div className="p-3.5 rounded-2xl bg-gradient-to-r from-indigo-50 via-violet-50 to-emerald-50 border-2 border-indigo-200 flex flex-wrap items-center justify-between gap-2.5 animate-pop">
+          <div className="text-xs sm:text-sm font-extrabold text-indigo-950">
+            🚀 Идёшь без ошибок ({levelStreak} подряд)! Попробуешь уровень «
+            {nextDiffMeta.label}»?
           </div>
-        )}
-
-        {showHint && (
-          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 text-left">
-            💡 <strong>Подсказка:</strong> {task.hint}
-          </div>
-        )}
-
-        <div className="flex items-center justify-center gap-3 pt-1">
           <button
             type="button"
-            onClick={() => setShowHint(true)}
-            className="text-xs font-semibold text-amber-700 hover:underline"
+            onClick={() => handleSwitchDifficulty(nextDifficulty)}
+            className="btn-tactile px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 text-white text-xs font-extrabold shrink-0"
           >
-            💡 Показать подсказку
+            {nextDiffMeta.icon} Перейти на {nextDiffMeta.label} →
           </button>
-          <span className="text-slate-300">•</span>
+        </div>
+      )}
+
+      {/* Карточка текущей задачи */}
+      <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 shadow-xs space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 text-[11px] font-extrabold">
+            <span>🎲</span>
+            <span>{task.skillLabel || currentEntry.title}</span>
+          </span>
+
           <button
             type="button"
-            onClick={() => nextTask()}
-            className="text-xs font-semibold text-indigo-600 hover:underline"
+            onClick={() => {
+              playSound('click');
+              loadNextTask(generatorId, difficulty, false);
+            }}
+            className="px-3 py-1 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 text-xs font-bold transition"
           >
             ↻ Другой пример
           </button>
+        </div>
+
+        {/* Условие с поддержкой LaTeX */}
+        <div className="text-center text-base sm:text-lg font-bold text-slate-900">
+          <MathMarkdown content={task.prompt} />
+        </div>
+
+        {/* Встроенная SVG-схема, если задача визуальная */}
+        {task.visual && <SlideVisualBox visual={task.visual} />}
+
+        {/* Ввод ответа или выбор кнопкой в 1 тап */}
+        {task.kind === 'choice' && task.options ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {task.options.map((opt) => {
+              const isPicked = pickedChoice === opt;
+              const isRight = isTaskAnswerCorrect(opt, task);
+
+              let cls =
+                'bg-slate-50 border-slate-200 hover:border-indigo-400 text-slate-800';
+              if (solvedCurrent && isRight) {
+                cls =
+                  'bg-emerald-50 border-emerald-500 text-emerald-900 ring-2 ring-emerald-200';
+              } else if (isPicked && !isRight) {
+                cls = 'bg-rose-50 border-rose-500 text-rose-900 animate-shake';
+              }
+
+              return (
+                <button
+                  key={opt}
+                  type="button"
+                  disabled={solvedCurrent}
+                  onClick={() => handleChoiceClick(opt)}
+                  className={`p-3.5 rounded-2xl border-2 text-sm font-extrabold text-center transition disabled:cursor-default ${cls}`}
+                >
+                  <MathMarkdown content={opt} inline />
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleInputSubmit();
+            }}
+            className="flex flex-col sm:flex-row gap-2 max-w-md mx-auto"
+          >
+            <MathInput
+              value={input}
+              disabled={solvedCurrent}
+              onChange={setInput}
+              onSubmit={handleInputSubmit}
+              placeholder={task.placeholder || 'Введи ответ...'}
+              className="px-4 py-2.5 text-center text-base font-bold bg-slate-50 border-2 border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 disabled:opacity-60"
+            />
+            <button
+              type="submit"
+              disabled={solvedCurrent}
+              className="btn-tactile px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 disabled:opacity-60 text-white text-sm font-extrabold shadow-xs transition shrink-0"
+            >
+              Проверить
+            </button>
+          </form>
+        )}
+
+        {/* Обратная связь */}
+        {feedback && (
+          <div
+            className={`p-3.5 rounded-2xl border text-xs sm:text-sm font-bold flex flex-wrap items-center justify-between gap-2 animate-pop ${
+              feedback.ok
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-rose-50 border-rose-200 text-rose-800'
+            }`}
+          >
+            <span>{feedback.text}</span>
+            {feedback.ok && (
+              <button
+                type="button"
+                onClick={() => loadNextTask(generatorId, difficulty, false)}
+                className="px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition shrink-0"
+              >
+                Дальше →
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Подсказка */}
+        {showHint && (
+          <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs sm:text-sm text-amber-900 animate-pop">
+            <div className="font-extrabold mb-0.5">💡 Подсказка</div>
+            <MathMarkdown content={task.hint} />
+          </div>
+        )}
+
+        {/* Пошаговый разбор именно для этих чисел */}
+        {showSteps && task.steps.length > 0 && (
+          <div className="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-2 animate-pop">
+            <div className="text-xs font-extrabold uppercase text-indigo-700">
+              👀 Пошаговый разбор
+            </div>
+            <ol className="space-y-1.5">
+              {task.steps.map((stepText, idx) => (
+                <li
+                  key={idx}
+                  className="flex items-start gap-2 text-xs sm:text-sm text-slate-800"
+                >
+                  <span className="w-5 h-5 rounded-lg bg-indigo-600 text-white text-[10px] font-extrabold flex items-center justify-center shrink-0 mt-0.5">
+                    {idx + 1}
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <MathMarkdown content={stepText} inline />
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
+
+        {/* Нижняя панель помощи */}
+        <div className="flex flex-wrap items-center justify-center gap-3 pt-2 border-t border-slate-100">
+          {!showHint && (
+            <button
+              type="button"
+              onClick={() => {
+                playSound('click');
+                setShowHint(true);
+              }}
+              className="text-xs font-bold text-amber-700 hover:underline"
+            >
+              💡 Подсказка
+            </button>
+          )}
+          {task.steps.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                playSound('click');
+                clearPendingTimer();
+                setShowSteps((v) => !v);
+              }}
+              className="text-xs font-bold text-indigo-600 hover:underline"
+            >
+              {showSteps ? 'Скрыть разбор' : '👀 Показать пошаговый разбор'}
+            </button>
+          )}
         </div>
       </div>
     </div>

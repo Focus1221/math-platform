@@ -218,7 +218,6 @@ export function drawBoardBackground(
     return;
   }
 
-  // Белый лист для 'grid' и 'coords'
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, width, height);
 
@@ -455,15 +454,37 @@ export function drawBoardElement(
     ctx.strokeRect(x, y, w, h);
 
     if (shouldShowHud && w > 22 && h > 22) {
-      const wCm = w / GRID_STEP;
-      const hCm = h / GRID_STEP;
-      const area = wCm * hCm;
+      const wCm = Math.round((w / GRID_STEP) * 10) / 10;
+      const hCm = Math.round((h / GRID_STEP) * 10) / 10;
+      const area = Math.round(wCm * hCm * 100) / 100;
+      const perimeter = Math.round((wCm + hCm) * 2 * 10) / 10;
+      const formatArea = (v: number) =>
+        String(Number(v.toFixed(2))).replace('.', ',');
+
       drawMeasurePill(ctx, `${formatMathNum(wCm)} см`, x + w / 2, y - 15, isDark, false);
-      drawMeasurePill(ctx, `${formatMathNum(hCm)} см`, x + w + 26, y + h / 2, isDark, false);
-      if (w > 84 && h > 44) {
+      drawMeasurePill(ctx, `${formatMathNum(hCm)} см`, x + w + 28, y + h / 2, isDark, false);
+
+      if (w > 110 && h > 56) {
         drawMeasurePill(
           ctx,
-          `S = ${formatMathNum(area)} см²`,
+          `S = ${formatArea(area)} см²`,
+          x + w / 2,
+          y + h / 2 - 12,
+          isDark,
+          isLiveDraft
+        );
+        drawMeasurePill(
+          ctx,
+          `P = ${formatMathNum(perimeter)} см`,
+          x + w / 2,
+          y + h / 2 + 13,
+          isDark,
+          false
+        );
+      } else if (w > 84 && h > 40) {
+        drawMeasurePill(
+          ctx,
+          `S = ${formatArea(area)} см²`,
           x + w / 2,
           y + h / 2,
           isDark,
@@ -484,7 +505,6 @@ export function drawBoardElement(
     }
 
     if (shouldShowHud && r > 18) {
-      // Пунктирный радиус для наглядности
       ctx.save();
       ctx.setLineDash([5, 4]);
       ctx.lineWidth = 1.5;

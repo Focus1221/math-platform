@@ -10,7 +10,7 @@
 !.yarn/releases
 !.yarn/versions
 /project-export
-
+/result_parts
 # testing
 /coverage
 
@@ -42,3 +42,5 @@ yarn-error.log*
 next-env.d.ts
 export-code.mjs
 schema.json
+split.py
+data.md

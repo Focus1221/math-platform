@@ -8,14 +8,13 @@ interface Props {
 }
 
 const TICKS = Array.from({ length: 13 }, (_, i) => i);
+const INITIAL_TARGET_POINT = 6;
+const INITIAL_INEQ = { a: 3, b: 8 };
 
 export default function CoordRaySim({ onResult }: Props) {
   const [mode, setMode] = useState<'point' | 'inequality'>('point');
-  const [targetPoint, setTargetPoint] = useState(() => randInt(1, 11));
-  const [ineq, setIneq] = useState(() => {
-    const a = randInt(1, 5);
-    return { a, b: Math.min(11, a + randInt(3, 5)) };
-  });
+  const [targetPoint, setTargetPoint] = useState(INITIAL_TARGET_POINT);
+  const [ineq, setIneq] = useState(INITIAL_INEQ);
   const [selected, setSelected] = useState<number[]>([]);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
