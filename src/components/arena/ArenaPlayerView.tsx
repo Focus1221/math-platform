@@ -41,6 +41,7 @@ export default function ArenaPlayerView({
 
   const [room, setRoom] = useState<ArenaRoomState | null>(null);
   const [connected, setConnected] = useState(false);
+  const [reconnectTick, setReconnectTick] = useState(0);
   const [remainingSec, setRemainingSec] = useState<number>(0);
 
   // Текущая задача и локальный стрик ученика
@@ -67,6 +68,7 @@ export default function ArenaPlayerView({
   const lastRoundKeyRef = useRef<string>('');
   const finishedCelebratedRef = useRef<boolean>(false);
   const hasRoomRef = useRef<boolean>(false);
+  const joinedInRoomRef = useRef<boolean>(false);
 
   const clearNextTimer = useCallback(() => {
     if (nextTimerRef.current) {
@@ -99,7 +101,9 @@ export default function ArenaPlayerView({
 
   // Подключение к каналу комнаты и синхронизация с проектором
   useEffect(() => {
+    let cancelled = false;
     hasRoomRef.current = false;
+    joinedInRoomRef.current = false;
 
     const channel = supabase.channel(`arena:${roomCode}`, {
       config: { broadcast: { self: false } },
@@ -126,15 +130,41 @@ export default function ArenaPlayerView({
 
     channel
       .on('broadcast', { event: 'state_sync' }, ({ payload }) => {
+        if (cancelled) return;
         const nextRoom = payload as ArenaRoomState;
         if (!nextRoom || nextRoom.code !== roomCode) return;
+
         hasRoomRef.current = true;
         setRoom(nextRoom);
+
+        // Если зашли по heartbeat в уже идущий бой — дорегистрируемся в списке хоста
+        const isListed = nextRoom.players.some((p) => p.id === playerId);
+        if (isListed) {
+          joinedInRoomRef.current = true;
+        } else if (!joinedInRoomRef.current && channelRef.current) {
+          joinedInRoomRef.current = true;
+          void channelRef.current.send({
+            type: 'broadcast',
+            event: 'player_join',
+            payload: {
+              id: playerId,
+              name: playerName,
+              avatar: playerAvatar,
+            } satisfies PlayerJoinPayload,
+          });
+        }
       })
       .subscribe((status) => {
+        if (cancelled) return;
         if (status === 'SUBSCRIBED') {
           setConnected(true);
           announceJoin();
+        } else if (
+          status === 'CLOSED' ||
+          status === 'CHANNEL_ERROR' ||
+          status === 'TIMED_OUT'
+        ) {
+          setConnected(false);
         }
       });
 
@@ -151,16 +181,18 @@ export default function ArenaPlayerView({
           payload: {},
         });
       }
-    }, 3500);
+    }, 3000);
 
     return () => {
+      cancelled = true;
       clearInterval(retryId);
       hasRoomRef.current = false;
+      joinedInRoomRef.current = false;
       setConnected(false);
       channelRef.current = null;
       void supabase.removeChannel(channel);
     };
-  }, [roomCode, playerId, playerName, playerAvatar, supabase]);
+  }, [roomCode, playerId, playerName, playerAvatar, reconnectTick, supabase]);
 
   // Реагируем на старт нового раунда и финал
   useEffect(() => {
@@ -206,8 +238,11 @@ export default function ArenaPlayerView({
 
   function handleRetryConnect() {
     playSound('click');
+    if (!connected || !channelRef.current) {
+      setReconnectTick((t) => t + 1);
+      return;
+    }
     const ch = channelRef.current;
-    if (!ch) return;
     void ch.send({
       type: 'broadcast',
       event: 'player_join',

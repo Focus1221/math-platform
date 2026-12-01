@@ -66,6 +66,7 @@ export default function ArenaHostView({ onExit }: Props) {
   const [confettiKey, setConfettiKey] = useState<number>(0);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [channelReady, setChannelReady] = useState<boolean>(false);
+  const [reconnectTick, setReconnectTick] = useState<number>(0);
 
   const channelRef = useRef<RealtimeChannel | null>(null);
   const stateRef = useRef<ArenaRoomState | null>(null);
@@ -153,6 +154,7 @@ export default function ArenaHostView({ onExit }: Props) {
   useEffect(() => {
     if (!roomCode) return;
 
+    let cancelled = false;
     const channel = supabase.channel(`arena:${roomCode}`, {
       config: { broadcast: { self: false } },
     });
@@ -287,17 +289,60 @@ export default function ArenaHostView({ onExit }: Props) {
         }
       })
       .subscribe((status) => {
+        if (cancelled) return;
         if (status === 'SUBSCRIBED') {
           setChannelReady(true);
+          if (stateRef.current) {
+            broadcastState(stateRef.current);
+          }
+        } else if (
+          status === 'CLOSED' ||
+          status === 'CHANNEL_ERROR' ||
+          status === 'TIMED_OUT'
+        ) {
+          setChannelReady(false);
         }
       });
 
     return () => {
+      cancelled = true;
       setChannelReady(false);
       channelRef.current = null;
       void supabase.removeChannel(channel);
     };
-  }, [roomCode, supabase, broadcastState]);
+  }, [roomCode, reconnectTick, supabase, broadcastState]);
+
+  // Авто-переподключение при возврате на вкладку или восстановлении сети
+  useEffect(() => {
+    if (!roomCode) return;
+
+    const handleResume = () => {
+      if (document.visibilityState === 'visible' && !channelReady) {
+        setReconnectTick((t) => t + 1);
+      }
+    };
+
+    window.addEventListener('online', handleResume);
+    document.addEventListener('visibilitychange', handleResume);
+    return () => {
+      window.removeEventListener('online', handleResume);
+      document.removeEventListener('visibilitychange', handleResume);
+    };
+  }, [roomCode, channelReady]);
+
+  // Регулярный heartbeat состояния каждые 2.5 сек — чтобы поздно вошедшие ученики сразу подключались к бою
+  useEffect(() => {
+    if (!roomCode || !channelReady) return;
+    if (phase !== 'lobby' && phase !== 'playing') return;
+
+    const id = setInterval(() => {
+      if (stateRef.current) {
+        broadcastState(stateRef.current);
+      }
+    }, 2500);
+
+    return () => clearInterval(id);
+  }, [roomCode, channelReady, phase, broadcastState]);
 
   const finishGame = useCallback(
     (isVictory: boolean) => {
@@ -610,7 +655,7 @@ export default function ArenaHostView({ onExit }: Props) {
                   }}
                   className={`px-3 py-1 rounded-lg text-xs font-extrabold transition ${
                     durationSec === d.value
-                      ? 'bg-slate-900 text-white'
+                      ? 'bg-indigo-600 text-white shadow-xs'
                       : 'text-slate-600'
                   }`}
                 >
@@ -654,10 +699,21 @@ export default function ArenaHostView({ onExit }: Props) {
               <div className="font-mono text-6xl sm:text-7xl font-black tracking-[0.2em] drop-shadow-sm">
                 {roomCode}
               </div>
-              <div className="text-xs font-bold text-white/85">
-                {channelReady
-                  ? '🟢 Эфир активен — ждём подключения учеников'
-                  : '⏳ Подключаем канал Арены...'}
+              <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 text-xs font-bold text-white/90">
+                <span>
+                  {channelReady
+                    ? '🟢 Эфир активен — ждём подключения учеников'
+                    : '⏳ Подключаем канал Арены...'}
+                </span>
+                {!channelReady && (
+                  <button
+                    type="button"
+                    onClick={() => setReconnectTick((t) => t + 1)}
+                    className="px-2.5 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-white text-[11px] font-extrabold"
+                  >
+                    ↻ Переподключить
+                  </button>
+                )}
               </div>
             </div>
 
@@ -735,10 +791,26 @@ export default function ArenaHostView({ onExit }: Props) {
 
         {/* Верхняя панель статуса */}
         <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="px-3 py-1 rounded-xl bg-slate-900 text-white font-mono text-sm font-black">
               КОД: {roomCode}
             </span>
+            {channelReady ? (
+              <span
+                title="Эфир активен — ученики могут заходить по коду"
+                className="px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-extrabold"
+              >
+                🟢 Эфир
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setReconnectTick((t) => t + 1)}
+                className="px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-700 text-[11px] font-extrabold animate-pulse"
+              >
+                🔴 Переподключить эфир
+              </button>
+            )}
             <span className="text-xs sm:text-sm font-extrabold text-slate-700 truncate max-w-[240px] sm:max-w-md">
               {activeGen?.title}
             </span>
