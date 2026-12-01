@@ -18,8 +18,8 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-markdown": "^10.1.0",
-    "rehype-katex": "^1.2.0",
-    "remark-math": "^3.0.1"
+    "rehype-katex": "^7.0.1",
+    "remark-math": "^6.0.0"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
@@ -31,19 +31,5 @@
     "pdf-lib": "^1.17.1",
     "tailwindcss": "4.3.3",
     "typescript": "^5"
-  },
-  "description": "This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).",
-  "main": "index.js",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/Focus1221/math-platform.git"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "commonjs",
-  "bugs": {
-    "url": "https://github.com/Focus1221/math-platform/issues"
-  },
-  "homepage": "https://github.com/Focus1221/math-platform#readme"
+  }
 }
