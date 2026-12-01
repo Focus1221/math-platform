@@ -2,6 +2,14 @@ import type { TaskDifficulty } from '@/lib/math/generators';
 
 export type ArenaMode = 'boss' | 'battle';
 export type ArenaPhase = 'lobby' | 'playing' | 'finished';
+export type ArenaDifficultyMode = 'adaptive' | TaskDifficulty;
+export type ArenaFormatMode = 'mix' | 'blitz' | 'classic';
+export type ArenaCardFormat =
+  | 'native_choice'
+  | 'blitz_choice'
+  | 'true_false'
+  | 'numeric_duel'
+  | 'exact_input';
 
 export interface ArenaBossDef {
   id: string;
@@ -92,15 +100,24 @@ export interface ArenaHitFeedItem {
   avatar: string;
   amount: number;
   isCrit: boolean;
+  isSuper?: boolean;
+  formatLabel?: string;
 }
 
 export interface ArenaRoomState {
   code: string;
   mode: ArenaMode;
   phase: ArenaPhase;
+  /** Основной ID темы (для обратной совместимости) */
   generatorId: string;
+  /** Полный список тем в боевой колоде */
+  generatorIds: string[];
   topicTitle: string;
+  /** Базовая сложность или адаптивная лестница */
   difficulty: TaskDifficulty;
+  difficultyMode: ArenaDifficultyMode;
+  /** Режим форматов карточек */
+  formatMode: ArenaFormatMode;
   bossId: string;
   bossMaxHp: number;
   bossHp: number;
@@ -124,6 +141,8 @@ export interface PlayerHitPayload {
   damage: number;
   points: number;
   streak: number;
+  isSuper?: boolean;
+  formatLabel?: string;
 }
 
 export function generateArenaCode(): string {
@@ -145,7 +164,6 @@ export function pickBossForGenerator(
 
   if (generatorId === 'q4_final_review') return byId('titan');
 
-  // Десятичные дроби, множества и совместная работа -> Киборг
   if (
     generatorId.includes('_dec_') ||
     generatorId.includes('_sets_') ||
@@ -155,7 +173,6 @@ export function pickBossForGenerator(
     return byId('cyborg');
   }
 
-  // Все темы на обыкновенные дроби (включая 1-ю четверть №15–19 и 3-ю №29) -> Дракон
   if (
     generatorId.includes('frac') ||
     generatorId.includes('mixed') ||
@@ -172,15 +189,41 @@ export function pickBossForGenerator(
   return pickBossForQuarter(quarter);
 }
 
-export function calcHitReward(nextStreak: number): {
+export function calcHitReward(
+  nextStreak: number,
+  opts?: {
+    difficulty?: TaskDifficulty;
+    isSuper?: boolean;
+    isExactInput?: boolean;
+  }
+): {
   damage: number;
   points: number;
   isCrit: boolean;
+  isSuper: boolean;
 } {
+  const diff = opts?.difficulty || 'base';
   const isCrit = nextStreak >= 3;
-  const damage = isCrit ? 35 : 20;
-  const points = isCrit ? 150 + Math.min(nextStreak, 8) * 15 : 100;
-  return { damage, points, isCrit };
+  const isSuper = Boolean(opts?.isSuper);
+  const isExact = Boolean(opts?.isExactInput);
+
+  const tierDamage = diff === 'pro' ? 30 : diff === 'standard' ? 25 : 20;
+  const tierPoints = diff === 'pro' ? 140 : diff === 'standard' ? 120 : 100;
+
+  let damage = tierDamage + (isExact ? 5 : 0);
+  let points = tierPoints + (isExact ? 25 : 0);
+
+  if (isCrit) {
+    damage = Math.round(damage * 1.45);
+    points += 45 + Math.min(nextStreak, 8) * 15;
+  }
+
+  if (isSuper) {
+    damage = Math.round(damage * 2);
+    points = Math.round(points * 2);
+  }
+
+  return { damage, points, isCrit, isSuper };
 }
 
 export function formatArenaTimer(totalSec: number): string {
@@ -188,4 +231,18 @@ export function formatArenaTimer(totalSec: number): string {
   const m = Math.floor(safe / 60);
   const s = safe % 60;
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export function getBossStage(hp: number, maxHp: number): {
+  stage: 1 | 2 | 3;
+  badge: string;
+} {
+  const ratio = maxHp > 0 ? hp / maxHp : 1;
+  if (ratio <= 0.2) {
+    return { stage: 3, badge: '⚡ ФИНАЛЬНЫЙ ЩИТ' };
+  }
+  if (ratio <= 0.5) {
+    return { stage: 2, badge: '🔥 ЯРОСТЬ БОССА' };
+  }
+  return { stage: 1, badge: '⚔️ БОЙ ИДЁТ' };
 }

@@ -14,7 +14,11 @@ import {
   ARENA_BOSSES,
   formatArenaTimer,
   generateArenaCode,
+  getBossStage,
   pickBossForGenerator,
+  pickBossForQuarter,
+  type ArenaDifficultyMode,
+  type ArenaFormatMode,
   type ArenaHitFeedItem,
   type ArenaMode,
   type ArenaPhase,
@@ -30,10 +34,10 @@ interface Props {
 }
 
 const HP_PRESETS = [
-  { value: 200, label: '200 HP (разминка)' },
-  { value: 400, label: '400 HP (10–15 уч.)' },
-  { value: 650, label: '650 HP (целый класс)' },
-  { value: 1000, label: '1000 HP (мега-босс)' },
+  { value: 250, label: '250 HP (разминка)' },
+  { value: 500, label: '500 HP (10–15 уч.)' },
+  { value: 800, label: '800 HP (целый класс)' },
+  { value: 1200, label: '1200 HP (мега-босс)' },
 ];
 
 const DURATION_PRESETS = [
@@ -42,21 +46,56 @@ const DURATION_PRESETS = [
   { value: 300, label: '5 мин' },
 ];
 
+const DIFF_OPTIONS: { id: ArenaDifficultyMode; label: string }[] = [
+  { id: 'adaptive', label: '✨ Динамика' },
+  { id: 'base', label: '🌱 База' },
+  { id: 'standard', label: '⚡ Станд.' },
+  { id: 'pro', label: '🔥 Профи' },
+];
+
+const FORMAT_OPTIONS: {
+  id: ArenaFormatMode;
+  label: string;
+  desc: string;
+}[] = [
+  {
+    id: 'mix',
+    label: '🎲 Полный микс',
+    desc: 'Блиц + Ловушки + Дуэли + Точный ввод + Суперудары ×2',
+  },
+  {
+    id: 'blitz',
+    label: '⚡ Супер-блиц (1 тап)',
+    desc: 'Только быстрые кнопочные атаки без клавиатуры',
+  },
+  {
+    id: 'classic',
+    label: '⌨️ Классика',
+    desc: 'Упор на самостоятельный ввод ответа',
+  },
+];
+
 export default function ArenaHostView({ onExit }: Props) {
   const supabase = useMemo(() => createClient(), []);
 
   // Настройки до открытия лобби
   const [roomCode, setRoomCode] = useState<string>('');
   const [mode, setMode] = useState<ArenaMode>('boss');
-  const [generatorId, setGeneratorId] = useState<string>('q2_add_sub_frac');
-  const [difficulty, setDifficulty] = useState<TaskDifficulty>('base');
-  const [bossId, setBossId] = useState<string>('dragon');
-  const [bossMaxHp, setBossMaxHp] = useState<number>(400);
+  const [selectedGeneratorIds, setSelectedGeneratorIds] = useState<string[]>([
+    'q1_natural',
+  ]);
+  const [topicQuarterTab, setTopicQuarterTab] = useState<1 | 2 | 3 | 4>(1);
+  const [multiSelectOpen, setMultiSelectOpen] = useState<boolean>(false);
+  const [difficultyMode, setDifficultyMode] =
+    useState<ArenaDifficultyMode>('adaptive');
+  const [formatMode, setFormatMode] = useState<ArenaFormatMode>('mix');
+  const [bossId, setBossId] = useState<string>('golem');
+  const [bossMaxHp, setBossMaxHp] = useState<number>(500);
   const [durationSec, setDurationSec] = useState<number>(180);
 
   // Живое состояние комнаты
   const [phase, setPhase] = useState<ArenaPhase>('lobby');
-  const [bossHp, setBossHp] = useState<number>(400);
+  const [bossHp, setBossHp] = useState<number>(500);
   const [endsAt, setEndsAt] = useState<number | null>(null);
   const [remainingSec, setRemainingSec] = useState<number>(180);
   const [victory, setVictory] = useState<boolean | null>(null);
@@ -71,12 +110,8 @@ export default function ArenaHostView({ onExit }: Props) {
   const channelRef = useRef<RealtimeChannel | null>(null);
   const stateRef = useRef<ArenaRoomState | null>(null);
 
-  const activeGen = ALL_GENERATORS[generatorId] || GENERATOR_LIST[0];
-  const activeBoss =
-    ARENA_BOSSES.find((b) => b.id === bossId) || ARENA_BOSSES[0];
-
   const groupedGenerators = useMemo(() => {
-    const groups: Record<number, typeof GENERATOR_LIST> = {
+    const groups: Record<1 | 2 | 3 | 4, typeof GENERATOR_LIST> = {
       1: [],
       2: [],
       3: [],
@@ -88,14 +123,53 @@ export default function ArenaHostView({ onExit }: Props) {
     return groups;
   }, []);
 
+  const primaryGeneratorId = selectedGeneratorIds[0] || 'q1_natural';
+  const primaryGen = ALL_GENERATORS[primaryGeneratorId] || GENERATOR_LIST[0];
+
+  const topicTitle = useMemo(() => {
+    if (selectedGeneratorIds.length === 1) {
+      return primaryGen?.title || 'Математика';
+    }
+    const quarters = Array.from(
+      new Set(
+        selectedGeneratorIds
+          .map((id) => ALL_GENERATORS[id]?.quarter)
+          .filter(Boolean)
+      )
+    );
+    if (quarters.length === 1) {
+      const q = quarters[0] as 1 | 2 | 3 | 4;
+      const nonSochCount = groupedGenerators[q].filter(
+        (g) => !g.id.endsWith('_soch') && g.id !== 'q4_final_review'
+      ).length;
+      if (selectedGeneratorIds.length >= nonSochCount) {
+        return `Микс ${q}-й четверти (${selectedGeneratorIds.length} тем)`;
+      }
+      return `${q} четверть · Микс (${selectedGeneratorIds.length} тем)`;
+    }
+    if (selectedGeneratorIds.length >= 20) {
+      return `Супер-микс 5 класса (${selectedGeneratorIds.length} тем)`;
+    }
+    return `Сборный микс (${selectedGeneratorIds.length} тем)`;
+  }, [selectedGeneratorIds, primaryGen?.title, groupedGenerators]);
+
+  const activeBoss =
+    ARENA_BOSSES.find((b) => b.id === bossId) || ARENA_BOSSES[0];
+
+  const fallbackDifficulty: TaskDifficulty =
+    difficultyMode === 'adaptive' ? 'base' : difficultyMode;
+
   const currentSnapshot: ArenaRoomState = useMemo(
     () => ({
       code: roomCode,
       mode,
       phase,
-      generatorId,
-      topicTitle: activeGen?.title || 'Математика',
-      difficulty,
+      generatorId: primaryGeneratorId,
+      generatorIds: selectedGeneratorIds,
+      topicTitle,
+      difficulty: fallbackDifficulty,
+      difficultyMode,
+      formatMode,
       bossId,
       bossMaxHp,
       bossHp,
@@ -109,9 +183,12 @@ export default function ArenaHostView({ onExit }: Props) {
       roomCode,
       mode,
       phase,
-      generatorId,
-      activeGen?.title,
-      difficulty,
+      primaryGeneratorId,
+      selectedGeneratorIds,
+      topicTitle,
+      fallbackDifficulty,
+      difficultyMode,
+      formatMode,
       bossId,
       bossMaxHp,
       bossHp,
@@ -137,7 +214,6 @@ export default function ArenaHostView({ onExit }: Props) {
     });
   }, []);
 
-  // Генерация QR-кода для проектора
   useEffect(() => {
     if (!roomCode) return;
     const url = `${window.location.origin}/arena?code=${roomCode}`;
@@ -150,7 +226,6 @@ export default function ArenaHostView({ onExit }: Props) {
       .catch(() => {});
   }, [roomCode]);
 
-  // Подключение к Supabase Realtime каналу комнаты
   useEffect(() => {
     if (!roomCode) return;
 
@@ -209,6 +284,7 @@ export default function ArenaHostView({ onExit }: Props) {
         const pts = Math.max(0, Number(hit.points) || 0);
         const streak = Math.max(0, Number(hit.streak) || 0);
         const isCrit = streak >= 3;
+        const isSuper = Boolean(hit.isSuper);
 
         const exists = snap.players.some((p) => p.id === hit.id);
         const nextPlayers: ArenaPlayer[] = exists
@@ -250,6 +326,8 @@ export default function ArenaHostView({ onExit }: Props) {
           avatar: hit.avatar || '🦊',
           amount: snap.mode === 'boss' ? dmg : pts,
           isCrit,
+          isSuper,
+          formatLabel: hit.formatLabel,
         };
         const nextHits = [feedItem, ...snap.recentHits].slice(0, 6);
 
@@ -277,7 +355,7 @@ export default function ArenaHostView({ onExit }: Props) {
           stateRef.current = doneState;
           broadcastState(doneState);
         } else {
-          playSound(isCrit ? 'celebrate' : 'success');
+          playSound(isSuper || isCrit ? 'celebrate' : 'success');
           const nextState: ArenaRoomState = {
             ...snap,
             bossHp: nextHp,
@@ -312,7 +390,6 @@ export default function ArenaHostView({ onExit }: Props) {
     };
   }, [roomCode, reconnectTick, supabase, broadcastState]);
 
-  // Авто-переподключение при возврате на вкладку или восстановлении сети
   useEffect(() => {
     if (!roomCode) return;
 
@@ -330,7 +407,6 @@ export default function ArenaHostView({ onExit }: Props) {
     };
   }, [roomCode, channelReady]);
 
-  // Регулярный heartbeat состояния каждые 2.5 сек — чтобы поздно вошедшие ученики сразу подключались к бою
   useEffect(() => {
     if (!roomCode || !channelReady) return;
     if (phase !== 'lobby' && phase !== 'playing') return;
@@ -365,7 +441,6 @@ export default function ArenaHostView({ onExit }: Props) {
     [broadcastState]
   );
 
-  // Живой таймер раунда
   useEffect(() => {
     if (phase !== 'playing' || !endsAt) return;
 
@@ -432,20 +507,50 @@ export default function ArenaHostView({ onExit }: Props) {
     broadcastState(startedState);
   }
 
-  function handleSelectTopic(nextGenId: string) {
-    setGeneratorId(nextGenId);
+  function handleSelectSingleTopic(nextGenId: string) {
+    setSelectedGeneratorIds([nextGenId]);
     const gen = ALL_GENERATORS[nextGenId];
     if (gen) {
       setBossId(pickBossForGenerator(nextGenId, gen.quarter).id);
     }
   }
 
+  function handleToggleTopicInMix(genId: string) {
+    playSound('click');
+    setSelectedGeneratorIds((prev) => {
+      if (prev.includes(genId)) {
+        return prev.length > 1 ? prev.filter((id) => id !== genId) : prev;
+      }
+      return [...prev, genId];
+    });
+  }
+
+  function applyQuarterPreset(q: 1 | 2 | 3 | 4 | 'all') {
+    playSound('click');
+    if (q === 'all') {
+      const allIds = GENERATOR_LIST.filter(
+        (g) => !g.id.endsWith('_soch') && g.id !== 'q4_final_review'
+      ).map((g) => g.id);
+      setSelectedGeneratorIds(allIds);
+      setBossId('titan');
+      setMultiSelectOpen(false);
+      return;
+    }
+
+    const ids = groupedGenerators[q]
+      .filter((g) => !g.id.endsWith('_soch') && g.id !== 'q4_final_review')
+      .map((g) => g.id);
+    setSelectedGeneratorIds(ids);
+    setTopicQuarterTab(q);
+    setBossId(pickBossForQuarter(q).id);
+  }
+
   function handleSelectBoss(nextBossId: string) {
     playSound('click');
     setBossId(nextBossId);
     const boss = ARENA_BOSSES.find((b) => b.id === nextBossId);
-    if (boss) {
-      setGeneratorId(boss.defaultGeneratorId);
+    if (boss && selectedGeneratorIds.length === 1) {
+      setSelectedGeneratorIds([boss.defaultGeneratorId]);
     }
   }
 
@@ -459,21 +564,25 @@ export default function ArenaHostView({ onExit }: Props) {
     1,
     ...sortedPlayers.map((p) => (mode === 'boss' ? p.damage : p.score))
   );
-  const hpPct = Math.max(0, Math.min(100, Math.round((bossHp / bossMaxHp) * 100)));
+  const hpPct = Math.max(
+    0,
+    Math.min(100, Math.round((bossHp / bossMaxHp) * 100))
+  );
+  const bossStage = getBossStage(bossHp, bossMaxHp);
 
   /* =====================================================================
-     ЭКРАН 1: НАСТРОЙКА КОМНАТЫ (до открытия лобби)
+     ЭКРАН 1: НАСТРОЙКА КОМНАТЫ
      ===================================================================== */
   if (!roomCode) {
     return (
-      <div className="max-w-3xl mx-auto bg-white rounded-3xl border-2 border-indigo-200 shadow-sm p-5 sm:p-7 space-y-6 animate-pop">
+      <div className="max-w-3xl mx-auto bg-white rounded-3xl border-2 border-indigo-200 shadow-sm p-5 sm:p-7 space-y-5 animate-pop">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">
               ⚔️ Создать Математическую Арену
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-              Запусти игру на проекторе — ученики зайдут с телефонов по 4-значному коду или QR.
+              Умная колода чередует блиц-выбор, ловушки «Верно/Нет», дуэли чисел и суперудары ×2.
             </p>
           </div>
           <button
@@ -504,7 +613,7 @@ export default function ArenaHostView({ onExit }: Props) {
               Командный Босс-файт
             </div>
             <p className="text-xs text-slate-600">
-              Весь класс объединяется против босса темы! Каждый верный ответ наносит урон, а 3 подряд — критический удар.
+              Весь класс атакует босса вместе! На 50% и 20% HP босс включает фазы, открывая Суперудары ×2.
             </p>
           </button>
 
@@ -525,21 +634,61 @@ export default function ArenaHostView({ onExit }: Props) {
               Баттл (Кто быстрее)
             </div>
             <p className="text-xs text-slate-600">
-              Живая гонка на очки и точность. Полоски лидеров растут на проекторе в реальном времени, в финале — подиум Топ-3!
+              Гонка на очки и серии критов. В финале — подиум Топ-3!
             </p>
           </button>
         </div>
 
-        {/* Выбор темы и сложности */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="sm:col-span-2 space-y-1">
-            <label className="block text-xs font-extrabold text-slate-700">
-              Тема для генерации задач (все 58 уроков 5 класса)
+        {/* Выбор тем: 1 тема, готовый микс четверти или свой набор тем */}
+        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-xs font-extrabold text-slate-700">
+              📚 Колода задач: <span className="text-indigo-700">{topicTitle}</span>
             </label>
+            <button
+              type="button"
+              onClick={() => {
+                playSound('click');
+                setMultiSelectOpen((v) => !v);
+              }}
+              className={`px-3 py-1 rounded-xl text-[11px] font-extrabold border transition ${
+                multiSelectOpen
+                  ? 'bg-indigo-600 text-white border-indigo-700'
+                  : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50'
+              }`}
+            >
+              {multiSelectOpen
+                ? '✓ Готово'
+                : `☑️ Собрать свой микс (${selectedGeneratorIds.length})`}
+            </button>
+          </div>
+
+          {/* Быстрые пресеты колоды */}
+          <div className="flex flex-wrap gap-1.5">
+            {([1, 2, 3, 4] as const).map((q) => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => applyQuarterPreset(q)}
+                className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 text-[11px] font-extrabold text-slate-700 transition"
+              >
+                🎯 Вся {q} четверть
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => applyQuarterPreset('all')}
+              className="px-2.5 py-1.5 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-[11px] font-extrabold text-violet-800 transition"
+            >
+              🌟 Супер-микс 5 класса
+            </button>
+          </div>
+
+          {!multiSelectOpen ? (
             <select
-              value={generatorId}
-              onChange={(e) => handleSelectTopic(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-xs sm:text-sm font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500"
+              value={primaryGeneratorId}
+              onChange={(e) => handleSelectSingleTopic(e.target.value)}
+              className="w-full px-3.5 py-2.5 text-xs sm:text-sm font-bold bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500"
             >
               {([1, 2, 3, 4] as const).map((q) => (
                 <optgroup key={q} label={`${q} четверть`}>
@@ -551,46 +700,124 @@ export default function ArenaHostView({ onExit }: Props) {
                 </optgroup>
               ))}
             </select>
-          </div>
+          ) : (
+            <div className="space-y-2.5 pt-1 animate-pop">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex p-1 bg-white rounded-xl border border-slate-200">
+                  {([1, 2, 3, 4] as const).map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => setTopicQuarterTab(q)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition ${
+                        topicQuarterTab === q
+                          ? 'bg-indigo-600 text-white'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      {q} четв.
+                    </button>
+                  ))}
+                </div>
+                <span className="text-[11px] font-bold text-slate-500">
+                  Выбрано тем: <strong>{selectedGeneratorIds.length}</strong>
+                </span>
+              </div>
 
-          <div className="space-y-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-1">
+                {groupedGenerators[topicQuarterTab].map((entry) => {
+                  const checked = selectedGeneratorIds.includes(entry.id);
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={() => handleToggleTopicInMix(entry.id)}
+                      className={`text-left px-3 py-2 rounded-xl border text-xs font-bold transition flex items-center gap-2 ${
+                        checked
+                          ? 'bg-indigo-50 border-indigo-400 text-indigo-900'
+                          : 'bg-white border-slate-200 text-slate-600 hover:border-indigo-300'
+                      }`}
+                    >
+                      <span
+                        className={`w-4 h-4 rounded-md flex items-center justify-center text-[10px] shrink-0 ${
+                          checked
+                            ? 'bg-indigo-600 text-white'
+                            : 'border border-slate-300'
+                        }`}
+                      >
+                        {checked ? '✓' : ''}
+                      </span>
+                      <span className="truncate">{entry.title}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Сложность и формат карточек */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-1.5">
             <label className="block text-xs font-extrabold text-slate-700">
               Сложность задач
             </label>
-            <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-xl">
-              {(
-                [
-                  ['base', 'База'],
-                  ['standard', 'Станд.'],
-                  ['pro', 'Профи'],
-                ] as const
-              ).map(([id, label]) => (
+            <div className="grid grid-cols-2 gap-1.5">
+              {DIFF_OPTIONS.map((opt) => (
                 <button
-                  key={id}
+                  key={opt.id}
                   type="button"
                   onClick={() => {
                     playSound('click');
-                    setDifficulty(id);
+                    setDifficultyMode(opt.id);
                   }}
-                  className={`py-2 rounded-lg text-[11px] font-extrabold transition ${
-                    difficulty === id
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'text-slate-600'
+                  className={`py-2 px-2.5 rounded-xl border-2 text-xs font-extrabold transition ${
+                    difficultyMode === opt.id
+                      ? 'bg-indigo-600 border-indigo-700 text-white'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-indigo-300'
                   }`}
                 >
-                  {label}
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-extrabold text-slate-700">
+              Форматы атак в колоде
+            </label>
+            <div className="space-y-1.5">
+              {FORMAT_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    playSound('click');
+                    setFormatMode(opt.id);
+                  }}
+                  className={`w-full text-left px-3 py-2 rounded-xl border-2 transition ${
+                    formatMode === opt.id
+                      ? 'bg-emerald-50 border-emerald-500 text-emerald-950'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-indigo-300'
+                  }`}
+                >
+                  <div className="text-xs font-extrabold">{opt.label}</div>
+                  <div className="text-[10px] opacity-75 leading-snug">
+                    {opt.desc}
+                  </div>
                 </button>
               ))}
             </div>
           </div>
         </div>
 
-        {/* Выбор босса и HP (для Босс-файта) */}
+        {/* Выбор босса и HP */}
         {mode === 'boss' && (
           <div className="space-y-3">
             <div className="space-y-1.5">
               <label className="block text-xs font-extrabold text-slate-700">
-                Выбери Босса (сразу подставит его тему)
+                Выбери Босса
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 {ARENA_BOSSES.map((b) => (
@@ -640,10 +867,12 @@ export default function ArenaHostView({ onExit }: Props) {
           </div>
         )}
 
-        {/* Время раунда */}
+        {/* Время раунда и запуск */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-extrabold text-slate-700">⏱️ Лимит времени:</span>
+            <span className="text-xs font-extrabold text-slate-700">
+              ⏱️ Лимит времени:
+            </span>
             <div className="inline-flex p-1 bg-slate-100 rounded-xl">
               {DURATION_PRESETS.map((d) => (
                 <button
@@ -678,9 +907,14 @@ export default function ArenaHostView({ onExit }: Props) {
   }
 
   /* =====================================================================
-     ЭКРАН 2: ЛОББИ (КОД + QR + СПИСОК ПОДКЛЮЧЁННЫХ УЧЕНИКОВ)
+     ЭКРАН 2: ЛОББИ
      ===================================================================== */
   if (phase === 'lobby') {
+    const diffLabel =
+      DIFF_OPTIONS.find((d) => d.id === difficultyMode)?.label || 'Динамика';
+    const fmtLabel =
+      FORMAT_OPTIONS.find((f) => f.id === formatMode)?.label || 'Полный микс';
+
     return (
       <div className="max-w-5xl mx-auto space-y-5 animate-pop">
         <div
@@ -688,10 +922,18 @@ export default function ArenaHostView({ onExit }: Props) {
         >
           <div className="flex flex-col md:flex-row items-center justify-between gap-6">
             <div className="space-y-3 text-center md:text-left">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/20 text-xs font-extrabold">
-                <span>{mode === 'boss' ? `${activeBoss.emoji} Босс-файт` : '🏆 Баттл класса'}</span>
-                <span>·</span>
-                <span>{activeGen?.title}</span>
+              <div className="flex flex-wrap items-center justify-center md:justify-start gap-1.5 text-xs font-extrabold">
+                <span className="px-3 py-1 rounded-full bg-white/20">
+                  {mode === 'boss'
+                    ? `${activeBoss.emoji} Босс-файт`
+                    : '🏆 Баттл класса'}
+                </span>
+                <span className="px-3 py-1 rounded-full bg-white/20">
+                  {topicTitle}
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-black/20">
+                  {diffLabel} · {fmtLabel}
+                </span>
               </div>
               <div className="text-xs sm:text-sm text-white/90 font-bold">
                 Зайдите на <strong>MathHub → Арена</strong> и введите код:
@@ -732,11 +974,11 @@ export default function ArenaHostView({ onExit }: Props) {
           </div>
         </div>
 
-        {/* Подключённые игроки */}
         <div className="bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
-              🎮 В комнате: <span className="text-indigo-600">{players.length}</span>{' '}
+              🎮 В комнате:{' '}
+              <span className="text-indigo-600">{players.length}</span>{' '}
               {players.length === 1 ? 'ученик' : 'учеников'}
             </h3>
 
@@ -782,24 +1024,20 @@ export default function ArenaHostView({ onExit }: Props) {
   }
 
   /* =====================================================================
-     ЭКРАН 3: ЖИВАЯ БИТВА (БОСС-ФАЙТ ИЛИ БАТТЛ НА ПРОЕКТОРЕ)
+     ЭКРАН 3: ЖИВАЯ БИТВА (ПРОЕКТОР)
      ===================================================================== */
   if (phase === 'playing') {
     return (
       <div className="max-w-6xl mx-auto space-y-5">
         <ConfettiBurst burstKey={confettiKey} />
 
-        {/* Верхняя панель статуса */}
         <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="px-3 py-1 rounded-xl bg-slate-900 text-white font-mono text-sm font-black">
               КОД: {roomCode}
             </span>
             {channelReady ? (
-              <span
-                title="Эфир активен — ученики могут заходить по коду"
-                className="px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-extrabold"
-              >
+              <span className="px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-extrabold">
                 🟢 Эфир
               </span>
             ) : (
@@ -812,7 +1050,7 @@ export default function ArenaHostView({ onExit }: Props) {
               </button>
             )}
             <span className="text-xs sm:text-sm font-extrabold text-slate-700 truncate max-w-[240px] sm:max-w-md">
-              {activeGen?.title}
+              {topicTitle}
             </span>
           </div>
 
@@ -838,19 +1076,23 @@ export default function ArenaHostView({ onExit }: Props) {
 
         {mode === 'boss' ? (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-            {/* Сцена с Боссом */}
             <div
               key={bossShakeKey}
               className={`lg:col-span-2 rounded-3xl bg-gradient-to-br ${activeBoss.gradient} text-white p-6 sm:p-8 shadow-xl flex flex-col justify-between gap-6 ${
                 bossShakeKey > 0 ? 'animate-shake' : ''
               }`}
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <div className="text-xs font-extrabold uppercase tracking-wider text-white/80">
-                    {activeBoss.title}
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-white/80">
+                      {activeBoss.title}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-black/30 text-[11px] font-extrabold">
+                      {bossStage.badge}
+                    </span>
                   </div>
-                  <h2 className="text-2xl sm:text-3xl font-black">
+                  <h2 className="text-2xl sm:text-3xl font-black mt-0.5">
                     {activeBoss.name}
                   </h2>
                 </div>
@@ -859,21 +1101,19 @@ export default function ArenaHostView({ onExit }: Props) {
                 </div>
               </div>
 
-              {/* Гигантский аватар босса */}
               <div className="py-4 flex flex-col items-center justify-center">
                 <div className="text-8xl sm:text-9xl leading-none drop-shadow-lg animate-float">
                   {activeBoss.emoji}
                 </div>
               </div>
 
-              {/* Полоска HP босса */}
               <div className="space-y-2">
                 <div className="h-6 w-full rounded-full bg-black/30 p-1 overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all duration-300 ${
                       hpPct > 50
                         ? 'bg-gradient-to-r from-emerald-400 to-lime-300'
-                        : hpPct > 25
+                        : hpPct > 20
                           ? 'bg-gradient-to-r from-amber-400 to-yellow-300'
                           : 'bg-gradient-to-r from-rose-500 to-orange-400'
                     }`}
@@ -887,7 +1127,6 @@ export default function ArenaHostView({ onExit }: Props) {
               </div>
             </div>
 
-            {/* Правая колонка: лента ударов + Топ героев */}
             <div className="space-y-4">
               <div className="bg-white rounded-3xl border border-slate-200 p-4 space-y-2.5">
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-rose-600">
@@ -903,16 +1142,23 @@ export default function ArenaHostView({ onExit }: Props) {
                       <div
                         key={h.id}
                         className={`px-3 py-2 rounded-xl text-xs font-extrabold flex items-center justify-between gap-2 animate-pop ${
-                          h.isCrit
-                            ? 'bg-amber-50 border border-amber-300 text-amber-950'
-                            : 'bg-slate-50 border border-slate-200 text-slate-800'
+                          h.isSuper
+                            ? 'bg-violet-50 border-2 border-violet-400 text-violet-950'
+                            : h.isCrit
+                              ? 'bg-amber-50 border border-amber-300 text-amber-950'
+                              : 'bg-slate-50 border border-slate-200 text-slate-800'
                         }`}
                       >
                         <span className="truncate">
                           {h.avatar} {h.playerName}
                         </span>
                         <span className="font-mono text-rose-600 shrink-0">
-                          −{h.amount} {h.isCrit ? '🔥 КРИТ!' : ''}
+                          −{h.amount}{' '}
+                          {h.isSuper
+                            ? '💥 СУПЕР!'
+                            : h.isCrit
+                              ? '🔥 КРИТ!'
+                              : ''}
                         </span>
                       </div>
                     ))}
@@ -943,7 +1189,6 @@ export default function ArenaHostView({ onExit }: Props) {
             </div>
           </div>
         ) : (
-          /* ГОНКА БАТТЛА */
           <div className="bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 space-y-4">
             <h2 className="text-lg sm:text-xl font-extrabold text-slate-900">
               🏁 Живая таблица лидеров
@@ -955,7 +1200,10 @@ export default function ArenaHostView({ onExit }: Props) {
             ) : (
               <div className="space-y-3">
                 {sortedPlayers.slice(0, 10).map((p, idx) => {
-                  const widthPct = Math.max(8, Math.round((p.score / maxMetric) * 100));
+                  const widthPct = Math.max(
+                    8,
+                    Math.round((p.score / maxMetric) * 100)
+                  );
                   return (
                     <div key={p.id} className="space-y-1">
                       <div className="flex items-center justify-between text-xs sm:text-sm font-extrabold">
@@ -997,7 +1245,7 @@ export default function ArenaHostView({ onExit }: Props) {
   }
 
   /* =====================================================================
-     ЭКРАН 4: ФИНАЛЬНЫЙ ПОДИУМ И ПОБЕДА
+     ЭКРАН 4: ФИНАЛ И ПОДИУМ
      ===================================================================== */
   const top3 = sortedPlayers.slice(0, 3);
   const totalSolved = players.reduce((s, p) => s + p.solved, 0);
@@ -1024,11 +1272,10 @@ export default function ArenaHostView({ onExit }: Props) {
             : 'Баттл завершён!'}
         </h2>
         <p className="text-sm text-white/90 font-semibold">
-          Класс решил вместе <strong>{totalSolved}</strong> задач по теме «{activeGen?.title}»
+          Класс решил вместе <strong>{totalSolved}</strong> задач ({topicTitle})
         </p>
       </div>
 
-      {/* Подиум Топ-3 */}
       {top3.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
           {top3.map((p, idx) => (
@@ -1073,7 +1320,7 @@ export default function ArenaHostView({ onExit }: Props) {
           onClick={() => setRoomCode('')}
           className="px-5 py-3 rounded-2xl bg-white border border-slate-200 hover:border-indigo-300 text-slate-700 text-sm font-extrabold"
         >
-          ⚙ Новая тема / Босс
+          ⚙ Новая колода / Босс
         </button>
         <button
           type="button"

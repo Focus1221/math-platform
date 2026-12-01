@@ -8,14 +8,21 @@ import SlideVisualBox from '@/components/lesson/SlideVisualBox';
 import ConfettiBurst from '@/components/ui/ConfettiBurst';
 import { playSound } from '@/lib/audio/sound';
 import {
-  generateFreshTask,
   isTaskAnswerCorrect,
-  type GeneratedTask,
+  type TaskDifficulty,
 } from '@/lib/math/generators';
+import {
+  createArenaDeckState,
+  drawNextArenaCard,
+  type ArenaChoiceOption,
+  type ArenaDeckState,
+  type ArenaTaskCard,
+} from '@/lib/arena/taskEngine';
 import {
   ARENA_BOSSES,
   calcHitReward,
   formatArenaTimer,
+  getBossStage,
   type ArenaRoomState,
   type PlayerHitPayload,
   type PlayerJoinPayload,
@@ -29,6 +36,12 @@ interface Props {
   playerAvatar: string;
   onLeave: () => void;
 }
+
+const DIFF_PILL: Record<TaskDifficulty, { label: string; cls: string }> = {
+  base: { label: '🌱 База', cls: 'bg-emerald-50 text-emerald-700' },
+  standard: { label: '⚡ Станд.', cls: 'bg-indigo-50 text-indigo-700' },
+  pro: { label: '🔥 Профи', cls: 'bg-violet-100 text-violet-800' },
+};
 
 export default function ArenaPlayerView({
   roomCode,
@@ -44,10 +57,14 @@ export default function ArenaPlayerView({
   const [reconnectTick, setReconnectTick] = useState(0);
   const [remainingSec, setRemainingSec] = useState<number>(0);
 
-  // Текущая задача и локальный стрик ученика
-  const [task, setTask] = useState<GeneratedTask | null>(null);
+  // Текущая боевая карточка и локальный прогресс игрока
+  const [card, setCard] = useState<ArenaTaskCard | null>(null);
   const [input, setInput] = useState('');
-  const [pickedChoice, setPickedChoice] = useState<string | null>(null);
+  const [pickedChoiceId, setPickedChoiceId] = useState<string | null>(null);
+  const [pickedTf, setPickedTf] = useState<boolean | null>(null);
+  const [pickedDuel, setPickedDuel] = useState<'left' | 'equal' | 'right' | null>(
+    null
+  );
   const [streak, setStreak] = useState(0);
   const [bestStreak, setBestStreak] = useState(0);
   const [localSolved, setLocalSolved] = useState(0);
@@ -59,16 +76,22 @@ export default function ArenaPlayerView({
     ok: boolean;
     text: string;
     isCrit?: boolean;
+    isSuper?: boolean;
   } | null>(null);
   const [confettiKey, setConfettiKey] = useState(0);
 
   const channelRef = useRef<RealtimeChannel | null>(null);
-  const recentSigsRef = useRef<string[]>([]);
+  const deckRef = useRef<ArenaDeckState>(createArenaDeckState());
   const nextTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastRoundKeyRef = useRef<string>('');
   const finishedCelebratedRef = useRef<boolean>(false);
   const hasRoomRef = useRef<boolean>(false);
   const joinedInRoomRef = useRef<boolean>(false);
+  const roomRef = useRef<ArenaRoomState | null>(null);
+
+  useEffect(() => {
+    roomRef.current = room;
+  }, [room]);
 
   const clearNextTimer = useCallback(() => {
     if (nextTimerRef.current) {
@@ -81,17 +104,32 @@ export default function ArenaPlayerView({
     return () => clearNextTimer();
   }, [clearNextTimer]);
 
-  const loadFreshTask = useCallback(
-    (genId: string, diff: ArenaRoomState['difficulty']) => {
+  const dealNextCard = useCallback(
+    (targetRoom: ArenaRoomState, nextStreak: number) => {
       clearNextTimer();
-      const fresh = generateFreshTask(genId, diff, recentSigsRef.current);
-      recentSigsRef.current = [
-        ...recentSigsRef.current.slice(-14),
-        fresh.signature,
-      ];
-      setTask(fresh);
+      const topicIds =
+        targetRoom.generatorIds && targetRoom.generatorIds.length > 0
+          ? targetRoom.generatorIds
+          : [targetRoom.generatorId];
+      const bossHpPct =
+        targetRoom.mode === 'boss' && targetRoom.bossMaxHp > 0
+          ? Math.round((targetRoom.bossHp / targetRoom.bossMaxHp) * 100)
+          : null;
+
+      const fresh = drawNextArenaCard({
+        topicIds,
+        difficultyMode: targetRoom.difficultyMode || targetRoom.difficulty,
+        formatMode: targetRoom.formatMode || 'mix',
+        streak: nextStreak,
+        bossHpPct,
+        deck: deckRef.current,
+      });
+
+      setCard(fresh);
       setInput('');
-      setPickedChoice(null);
+      setPickedChoiceId(null);
+      setPickedTf(null);
+      setPickedDuel(null);
       setShowHint(false);
       setLockingHit(false);
       setFeedback(null);
@@ -99,7 +137,6 @@ export default function ArenaPlayerView({
     [clearNextTimer]
   );
 
-  // Подключение к каналу комнаты и синхронизация с проектором
   useEffect(() => {
     let cancelled = false;
     hasRoomRef.current = false;
@@ -137,7 +174,6 @@ export default function ArenaPlayerView({
         hasRoomRef.current = true;
         setRoom(nextRoom);
 
-        // Если зашли по heartbeat в уже идущий бой — дорегистрируемся в списке хоста
         const isListed = nextRoom.players.some((p) => p.id === playerId);
         if (isListed) {
           joinedInRoomRef.current = true;
@@ -168,7 +204,6 @@ export default function ArenaPlayerView({
         }
       });
 
-    // Страховочный запрос состояния только пока ученик ещё не получил комнату
     const retryId = setInterval(() => {
       if (hasRoomRef.current) {
         clearInterval(retryId);
@@ -194,22 +229,22 @@ export default function ArenaPlayerView({
     };
   }, [roomCode, playerId, playerName, playerAvatar, reconnectTick, supabase]);
 
-  // Реагируем на старт нового раунда и финал
   useEffect(() => {
     if (!room) return;
 
     if (room.phase === 'playing') {
       finishedCelebratedRef.current = false;
-      const roundKey = `${room.endsAt || 0}:${room.generatorId}:${room.difficulty}`;
+      const idsKey = (room.generatorIds || [room.generatorId]).join(',');
+      const roundKey = `${room.endsAt || 0}:${idsKey}:${room.difficultyMode || room.difficulty}:${room.formatMode || 'mix'}`;
       if (lastRoundKeyRef.current !== roundKey) {
         lastRoundKeyRef.current = roundKey;
-        recentSigsRef.current = [];
+        deckRef.current = createArenaDeckState();
         setStreak(0);
         setBestStreak(0);
         setLocalSolved(0);
         setLocalDamage(0);
         setLocalScore(0);
-        loadFreshTask(room.generatorId, room.difficulty);
+        dealNextCard(room, 0);
       }
     } else if (room.phase === 'finished') {
       clearNextTimer();
@@ -221,9 +256,8 @@ export default function ArenaPlayerView({
         }
       }
     }
-  }, [room, loadFreshTask, clearNextTimer]);
+  }, [room, dealNextCard, clearNextTimer]);
 
-  // Отсчёт таймера по endsAt от хоста
   useEffect(() => {
     if (!room || room.phase !== 'playing' || !room.endsAt) return;
     const endsAt = room.endsAt;
@@ -259,15 +293,16 @@ export default function ArenaPlayerView({
     });
   }
 
-  function evaluateAnswer(rawAnswer: string) {
-    if (!room || room.phase !== 'playing' || !task || lockingHit) return;
-    if (!rawAnswer.trim()) return;
-
-    const ok = isTaskAnswerCorrect(rawAnswer, task);
+  function handleAnswerOutcome(ok: boolean) {
+    if (!room || room.phase !== 'playing' || !card || lockingHit) return;
 
     if (ok) {
       const nextStreak = streak + 1;
-      const reward = calcHitReward(nextStreak);
+      const reward = calcHitReward(nextStreak, {
+        difficulty: card.difficulty,
+        isSuper: card.isSuper,
+        isExactInput: card.format === 'exact_input',
+      });
 
       setLockingHit(true);
       setStreak(nextStreak);
@@ -276,7 +311,7 @@ export default function ArenaPlayerView({
       setLocalDamage((d) => d + reward.damage);
       setLocalScore((sc) => sc + reward.points);
 
-      playSound(reward.isCrit ? 'celebrate' : 'success');
+      playSound(reward.isSuper || reward.isCrit ? 'celebrate' : 'success');
 
       if (channelRef.current) {
         const hitPayload: PlayerHitPayload = {
@@ -286,6 +321,8 @@ export default function ArenaPlayerView({
           damage: reward.damage,
           points: reward.points,
           streak: nextStreak,
+          isSuper: reward.isSuper,
+          formatLabel: card.formatBadge,
         };
         void channelRef.current.send({
           type: 'broadcast',
@@ -297,31 +334,78 @@ export default function ArenaPlayerView({
       setFeedback({
         ok: true,
         isCrit: reward.isCrit,
+        isSuper: reward.isSuper,
         text:
           room.mode === 'boss'
-            ? reward.isCrit
-              ? `🔥 КРИТ! −${reward.damage} HP боссу!`
-              : `⚔️ Попадание! −${reward.damage} HP`
-            : reward.isCrit
-              ? `🔥 Серия ×${nextStreak}! +${reward.points} очк.`
-              : `✓ Верно! +${reward.points} очк.`,
+            ? reward.isSuper
+              ? `💥 СУПЕРУДАР! −${reward.damage} HP боссу!`
+              : reward.isCrit
+                ? `🔥 КРИТ ×${nextStreak}! −${reward.damage} HP`
+                : `⚔️ Попадание! −${reward.damage} HP`
+            : reward.isSuper
+              ? `💥 СУПЕРУДАР! +${reward.points} очк.`
+              : reward.isCrit
+                ? `🔥 Серия ×${nextStreak}! +${reward.points} очк.`
+                : `✓ Верно! +${reward.points} очк.`,
       });
 
-      const nextGenId = room.generatorId;
-      const nextDiff = room.difficulty;
       clearNextTimer();
       nextTimerRef.current = setTimeout(() => {
-        loadFreshTask(nextGenId, nextDiff);
+        const latestRoom = roomRef.current || room;
+        if (latestRoom.phase === 'playing') {
+          dealNextCard(latestRoom, nextStreak);
+        }
       }, 650);
     } else {
       playSound('error');
       setStreak(0);
       setShowHint(true);
-      setFeedback({
-        ok: false,
-        text: 'Мимо! Посмотри подсказку или попробуй ещё раз.',
-      });
+
+      // Для «Верно/Ловушка» и «Дуэли» после ошибки показываем верный ответ и быстро даём новую карту (чтобы не угадывали со 2-й кнопки)
+      if (card.format === 'true_false' || card.format === 'numeric_duel') {
+        setLockingHit(true);
+        setFeedback({
+          ok: false,
+          text: `Мимо! ${card.correctDisplay}`,
+        });
+        clearNextTimer();
+        nextTimerRef.current = setTimeout(() => {
+          const latestRoom = roomRef.current || room;
+          if (latestRoom.phase === 'playing') {
+            dealNextCard(latestRoom, 0);
+          }
+        }, 1400);
+      } else {
+        setFeedback({
+          ok: false,
+          text: 'Мимо! Посмотри подсказку или попробуй ещё раз.',
+        });
+      }
     }
+  }
+
+  function handleChoiceTap(opt: ArenaChoiceOption) {
+    if (lockingHit) return;
+    setPickedChoiceId(opt.id);
+    handleAnswerOutcome(opt.isCorrect);
+  }
+
+  function handleTrueFalseTap(answerIsTrue: boolean) {
+    if (!card || lockingHit) return;
+    setPickedTf(answerIsTrue);
+    handleAnswerOutcome(answerIsTrue === Boolean(card.isClaimTrue));
+  }
+
+  function handleDuelTap(choice: 'left' | 'equal' | 'right') {
+    if (!card || lockingHit) return;
+    setPickedDuel(choice);
+    handleAnswerOutcome(choice === card.duelCorrect);
+  }
+
+  function handleExactSubmit() {
+    if (!card || lockingHit || !input.trim()) return;
+    const ok = isTaskAnswerCorrect(input, card.baseTask);
+    handleAnswerOutcome(ok);
   }
 
   const activeBoss = useMemo(() => {
@@ -433,17 +517,18 @@ export default function ArenaPlayerView({
   }
 
   /* =====================================================================
-     ЭКРАН 3: ЖИВАЯ БИТВА (РЕШЕНИЕ ЗАДАЧ НА ТЕЛЕФОНЕ)
+     ЭКРАН 3: ЖИВАЯ БИТВА
      ===================================================================== */
   if (room.phase === 'playing') {
     const hpPct = Math.max(
       0,
       Math.min(100, Math.round((room.bossHp / room.bossMaxHp) * 100))
     );
+    const bossStage = getBossStage(room.bossHp, room.bossMaxHp);
 
     return (
       <div className="max-w-xl mx-auto space-y-3.5 pb-28">
-        {/* Компактная боевая шапка */}
+        {/* Боевая шапка */}
         <div className="bg-white rounded-2xl border border-slate-200 p-3 space-y-2 shadow-xs">
           <div className="flex items-center justify-between gap-2 text-xs font-extrabold">
             <div className="flex items-center gap-2 min-w-0">
@@ -469,7 +554,9 @@ export default function ArenaPlayerView({
               )}
               <span
                 className={`px-2.5 py-0.5 rounded-lg font-mono text-white tabular-nums ${
-                  remainingSec <= 30 ? 'bg-rose-600 animate-pulse' : 'bg-slate-900'
+                  remainingSec <= 30
+                    ? 'bg-rose-600 animate-pulse'
+                    : 'bg-slate-900'
                 }`}
               >
                 {formatArenaTimer(remainingSec)}
@@ -481,7 +568,10 @@ export default function ArenaPlayerView({
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[11px] font-extrabold text-slate-600">
                 <span>
-                  {activeBoss.emoji} {activeBoss.name}
+                  {activeBoss.emoji} {activeBoss.name}{' '}
+                  {bossStage.stage > 1 && (
+                    <span className="text-rose-600">· {bossStage.badge}</span>
+                  )}
                 </span>
                 <span className="font-mono text-rose-600 tabular-nums">
                   ❤️ {room.bossHp} / {room.bossMaxHp}
@@ -497,23 +587,42 @@ export default function ArenaPlayerView({
           )}
         </div>
 
-        {/* Карточка задачи */}
-        {task && (
+        {/* Боевая карточка */}
+        {card && (
           <div
-            key={task.signature}
-            className="bg-white rounded-3xl border-2 border-indigo-100 shadow-xs p-5 space-y-4 animate-pop"
+            key={card.id}
+            className={`bg-white rounded-3xl border-2 shadow-xs p-5 space-y-4 animate-pop ${
+              card.isSuper
+                ? 'border-amber-400 ring-2 ring-amber-200/80'
+                : 'border-indigo-100'
+            }`}
           >
-            <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold">
-              <span className="px-2.5 py-1 rounded-xl bg-indigo-50 text-indigo-700">
-                {task.skillLabel}
-              </span>
+            {/* Метки формата, сложности и пропуск */}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-extrabold">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`px-2.5 py-1 rounded-xl ${
+                    card.isSuper
+                      ? 'bg-gradient-to-r from-amber-500 to-rose-500 text-white shadow-2xs'
+                      : 'bg-indigo-50 text-indigo-700'
+                  }`}
+                >
+                  {card.formatBadge}
+                </span>
+                <span
+                  className={`px-2 py-1 rounded-xl ${DIFF_PILL[card.difficulty].cls}`}
+                >
+                  {DIFF_PILL[card.difficulty].label}
+                </span>
+              </div>
+
               <button
                 type="button"
                 disabled={lockingHit}
                 onClick={() => {
                   playSound('click');
                   setStreak(0);
-                  loadFreshTask(room.generatorId, room.difficulty);
+                  dealNextCard(room, 0);
                 }}
                 className="text-slate-400 hover:text-indigo-600 transition"
               >
@@ -521,47 +630,156 @@ export default function ArenaPlayerView({
               </button>
             </div>
 
+            {/* Условие */}
             <div className="text-center text-base sm:text-lg font-bold text-slate-900">
-              <MathMarkdown content={task.prompt} />
+              <MathMarkdown content={card.prompt} />
             </div>
 
-            {task.visual && <SlideVisualBox visual={task.visual} hideAnswers />}
+            {card.visual && <SlideVisualBox visual={card.visual} hideAnswers />}
 
-            {task.kind === 'choice' && task.options ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {task.options.map((opt) => {
-                  const isPicked = pickedChoice === opt;
-                  const isRight = isTaskAnswerCorrect(opt, task);
-                  let cls =
-                    'bg-slate-50 border-slate-200 hover:border-indigo-400 text-slate-800';
-                  if (lockingHit && isRight) {
-                    cls =
-                      'bg-emerald-50 border-emerald-500 text-emerald-900 ring-2 ring-emerald-200';
-                  } else if (isPicked && !isRight) {
-                    cls = 'bg-rose-50 border-rose-500 text-rose-900 animate-shake';
-                  }
+            {/* 1. БЛИЦ-ВЫБОР / РОДНОЙ ВЫБОР */}
+            {(card.format === 'blitz_choice' ||
+              card.format === 'native_choice') &&
+              card.choices && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {card.choices.map((opt) => {
+                    const isPicked = pickedChoiceId === opt.id;
+                    let cls =
+                      'bg-slate-50 border-slate-200 hover:border-indigo-400 text-slate-800';
+                    if (lockingHit && opt.isCorrect) {
+                      cls =
+                        'bg-emerald-50 border-emerald-500 text-emerald-900 ring-2 ring-emerald-200';
+                    } else if (isPicked && !opt.isCorrect) {
+                      cls =
+                        'bg-rose-50 border-rose-500 text-rose-900 animate-shake';
+                    }
 
-                  return (
-                    <button
-                      key={opt}
-                      type="button"
-                      disabled={lockingHit}
-                      onClick={() => {
-                        setPickedChoice(opt);
-                        evaluateAnswer(opt);
-                      }}
-                      className={`p-3.5 rounded-2xl border-2 text-sm font-extrabold text-center transition ${cls}`}
-                    >
-                      <MathMarkdown content={opt} inline />
-                    </button>
-                  );
-                })}
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={lockingHit}
+                        onClick={() => handleChoiceTap(opt)}
+                        className={`p-3.5 rounded-2xl border-2 text-sm sm:text-base font-extrabold text-center transition ${cls}`}
+                      >
+                        <MathMarkdown content={opt.label} inline />
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+            {/* 2. ВЕРНО ИЛИ ЛОВУШКА */}
+            {card.format === 'true_false' && card.claimedLabel && (
+              <div className="space-y-3.5">
+                <div className="p-4 rounded-2xl bg-indigo-50/70 border-2 border-indigo-200 text-center space-y-1">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-600">
+                    Заявленный ответ
+                  </div>
+                  <div className="text-2xl sm:text-3xl font-black text-slate-900">
+                    <MathMarkdown content={card.claimedLabel} inline />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    disabled={lockingHit}
+                    onClick={() => handleTrueFalseTap(true)}
+                    className={`btn-tactile py-3.5 rounded-2xl border-2 text-sm sm:text-base font-extrabold transition ${
+                      lockingHit && card.isClaimTrue
+                        ? 'bg-emerald-600 border-emerald-800 text-white'
+                        : pickedTf === true && !card.isClaimTrue
+                          ? 'bg-rose-500 border-rose-700 text-white animate-shake'
+                          : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-900'
+                    }`}
+                  >
+                    ✅ Верно!
+                  </button>
+                  <button
+                    type="button"
+                    disabled={lockingHit}
+                    onClick={() => handleTrueFalseTap(false)}
+                    className={`btn-tactile py-3.5 rounded-2xl border-2 text-sm sm:text-base font-extrabold transition ${
+                      lockingHit && !card.isClaimTrue
+                        ? 'bg-emerald-600 border-emerald-800 text-white'
+                        : pickedTf === false && card.isClaimTrue
+                          ? 'bg-rose-500 border-rose-700 text-white animate-shake'
+                          : 'bg-rose-50 hover:bg-rose-100 border-rose-300 text-rose-900'
+                    }`}
+                  >
+                    ❌ Ловушка!
+                  </button>
+                </div>
               </div>
-            ) : (
+            )}
+
+            {/* 3. ДУЭЛЬ ВЫРАЖЕНИЙ (А vs Б) */}
+            {card.format === 'numeric_duel' &&
+              card.duelLeftPrompt &&
+              card.duelRightPrompt && (
+                <div className="space-y-3.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="p-3.5 rounded-2xl bg-indigo-50/60 border-2 border-indigo-200 space-y-1.5 overflow-x-auto">
+                      <div className="text-[11px] font-extrabold uppercase text-indigo-700">
+                        Карточка А
+                      </div>
+                      <div className="text-xs sm:text-sm font-bold text-slate-900">
+                        <MathMarkdown content={card.duelLeftPrompt} />
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-2xl bg-emerald-50/60 border-2 border-emerald-200 space-y-1.5 overflow-x-auto">
+                      <div className="text-[11px] font-extrabold uppercase text-emerald-700">
+                        Карточка Б
+                      </div>
+                      <div className="text-xs sm:text-sm font-bold text-slate-900">
+                        <MathMarkdown content={card.duelRightPrompt} />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        ['left', '⬅️ А больше'],
+                        ['equal', '⚖️ Равны'],
+                        ['right', 'Б больше ➡️'],
+                      ] as const
+                    ).map(([key, label]) => {
+                      const isRight = card.duelCorrect === key;
+                      const isPicked = pickedDuel === key;
+                      let cls =
+                        'bg-slate-50 border-slate-200 hover:border-indigo-400 text-slate-800';
+                      if (lockingHit && isRight) {
+                        cls = 'bg-emerald-600 border-emerald-800 text-white';
+                      } else if (isPicked && !isRight) {
+                        cls =
+                          'bg-rose-500 border-rose-700 text-white animate-shake';
+                      }
+
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          disabled={lockingHit}
+                          onClick={() => handleDuelTap(key)}
+                          className={`btn-tactile py-3 px-2 rounded-2xl border-2 text-xs sm:text-sm font-extrabold transition ${cls}`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+            {/* 4. ТОЧНЫЙ УДАР (РУЧНОЙ ВВОД) */}
+            {card.format === 'exact_input' && (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  evaluateAnswer(input);
+                  handleExactSubmit();
                 }}
                 className="flex flex-col sm:flex-row gap-2"
               >
@@ -570,8 +788,8 @@ export default function ArenaPlayerView({
                   disabled={lockingHit}
                   submitLabel={room.mode === 'boss' ? '⚔️ Удар!' : '✓ Ответить'}
                   onChange={setInput}
-                  onSubmit={() => evaluateAnswer(input)}
-                  placeholder={task.placeholder || 'Введи ответ...'}
+                  onSubmit={handleExactSubmit}
+                  placeholder={card.placeholder || 'Введи ответ...'}
                   className="px-4 py-3 text-center text-base font-bold bg-slate-50 border-2 border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500"
                 />
                 <button
@@ -588,9 +806,11 @@ export default function ArenaPlayerView({
               <div
                 className={`p-3 rounded-2xl border text-center text-xs sm:text-sm font-extrabold animate-pop ${
                   feedback.ok
-                    ? feedback.isCrit
-                      ? 'bg-amber-50 border-amber-300 text-amber-900'
-                      : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                    ? feedback.isSuper
+                      ? 'bg-violet-50 border-violet-300 text-violet-900'
+                      : feedback.isCrit
+                        ? 'bg-amber-50 border-amber-300 text-amber-900'
+                        : 'bg-emerald-50 border-emerald-300 text-emerald-800'
                     : 'bg-rose-50 border-rose-200 text-rose-700'
                 }`}
               >
@@ -601,7 +821,7 @@ export default function ArenaPlayerView({
             {showHint && (
               <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 animate-pop">
                 <strong>💡 Подсказка:</strong>{' '}
-                <MathMarkdown content={task.hint} inline />
+                <MathMarkdown content={card.hint} inline />
               </div>
             )}
           </div>
@@ -611,7 +831,7 @@ export default function ArenaPlayerView({
   }
 
   /* =====================================================================
-     ЭКРАН 4: ФИНАЛ И ЛИЧНАЯ СТАТИСТИКА УЧЕНИКА
+     ЭКРАН 4: ФИНАЛ
      ===================================================================== */
   const finalSolved = meFromRoom?.solved ?? localSolved;
   const finalDamage = meFromRoom?.damage ?? localDamage;
