@@ -20,12 +20,15 @@ import {
 } from '@/lib/arena/taskEngine';
 import {
   ARENA_BOSSES,
+  calcAccuracy,
   calcHitReward,
+  calcMissPenalty,
   formatArenaTimer,
   getBossStage,
   type ArenaRoomState,
   type PlayerHitPayload,
   type PlayerJoinPayload,
+  type PlayerMissPayload,
 } from '@/lib/arena/types';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 
@@ -57,7 +60,7 @@ export default function ArenaPlayerView({
   const [reconnectTick, setReconnectTick] = useState(0);
   const [remainingSec, setRemainingSec] = useState<number>(0);
 
-  // Текущая боевая карточка и локальный прогресс игрока
+  // Карточка и локальная статистика
   const [card, setCard] = useState<ArenaTaskCard | null>(null);
   const [input, setInput] = useState('');
   const [pickedChoiceId, setPickedChoiceId] = useState<string | null>(null);
@@ -67,11 +70,15 @@ export default function ArenaPlayerView({
   );
   const [streak, setStreak] = useState(0);
   const [bestStreak, setBestStreak] = useState(0);
+  const [missStreak, setMissStreak] = useState(0);
   const [localSolved, setLocalSolved] = useState(0);
+  const [localWrong, setLocalWrong] = useState(0);
   const [localDamage, setLocalDamage] = useState(0);
   const [localScore, setLocalScore] = useState(0);
   const [showHint, setShowHint] = useState(false);
   const [lockingHit, setLockingHit] = useState(false);
+  const [freezeUntil, setFreezeUntil] = useState<number>(0);
+  const [freezeLeftSec, setFreezeLeftSec] = useState<number>(0);
   const [feedback, setFeedback] = useState<{
     ok: boolean;
     text: string;
@@ -82,6 +89,7 @@ export default function ArenaPlayerView({
 
   const channelRef = useRef<RealtimeChannel | null>(null);
   const deckRef = useRef<ArenaDeckState>(createArenaDeckState());
+  const cardShownAtRef = useRef<number>(Date.now());
   const nextTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastRoundKeyRef = useRef<string>('');
   const finishedCelebratedRef = useRef<boolean>(false);
@@ -104,6 +112,26 @@ export default function ArenaPlayerView({
     return () => clearNextTimer();
   }, [clearNextTimer]);
 
+  // Живой отсчёт секунд заморозки после промаха
+  useEffect(() => {
+    if (freezeUntil <= Date.now()) {
+      setFreezeLeftSec(0);
+      return;
+    }
+    const tick = () => {
+      const leftMs = freezeUntil - Date.now();
+      if (leftMs <= 0) {
+        setFreezeLeftSec(0);
+        setFreezeUntil(0);
+      } else {
+        setFreezeLeftSec(Math.ceil(leftMs / 1000));
+      }
+    };
+    tick();
+    const id = setInterval(tick, 200);
+    return () => clearInterval(id);
+  }, [freezeUntil]);
+
   const dealNextCard = useCallback(
     (targetRoom: ArenaRoomState, nextStreak: number) => {
       clearNextTimer();
@@ -125,6 +153,7 @@ export default function ArenaPlayerView({
         deck: deckRef.current,
       });
 
+      cardShownAtRef.current = Date.now();
       setCard(fresh);
       setInput('');
       setPickedChoiceId(null);
@@ -132,6 +161,8 @@ export default function ArenaPlayerView({
       setPickedDuel(null);
       setShowHint(false);
       setLockingHit(false);
+      setFreezeUntil(0);
+      setFreezeLeftSec(0);
       setFeedback(null);
     },
     [clearNextTimer]
@@ -241,13 +272,16 @@ export default function ArenaPlayerView({
         deckRef.current = createArenaDeckState();
         setStreak(0);
         setBestStreak(0);
+        setMissStreak(0);
         setLocalSolved(0);
+        setLocalWrong(0);
         setLocalDamage(0);
         setLocalScore(0);
         dealNextCard(room, 0);
       }
     } else if (room.phase === 'finished') {
       clearNextTimer();
+      setFreezeUntil(0);
       if (!finishedCelebratedRef.current) {
         finishedCelebratedRef.current = true;
         if (room.mode === 'battle' || room.victory) {
@@ -301,11 +335,12 @@ export default function ArenaPlayerView({
       const reward = calcHitReward(nextStreak, {
         difficulty: card.difficulty,
         isSuper: card.isSuper,
-        isExactInput: card.format === 'exact_input',
+        cardFormat: card.format,
       });
 
       setLockingHit(true);
       setStreak(nextStreak);
+      setMissStreak(0);
       setBestStreak((b) => Math.max(b, nextStreak));
       setLocalSolved((s) => s + 1);
       setLocalDamage((d) => d + reward.damage);
@@ -357,30 +392,57 @@ export default function ArenaPlayerView({
         }
       }, 650);
     } else {
-      playSound('error');
-      setStreak(0);
-      setShowHint(true);
+      // Строго 1 попытка + штраф + заморозка кнопок против тыканья наугад
+      const elapsedMs = Date.now() - cardShownAtRef.current;
+      const nextMissStreak = missStreak + 1;
+      const penalty = calcMissPenalty({
+        cardFormat: card.format,
+        consecutiveMisses: nextMissStreak,
+        elapsedMs,
+      });
 
-      // Для «Верно/Ловушка» и «Дуэли» после ошибки показываем верный ответ и быстро даём новую карту (чтобы не угадывали со 2-й кнопки)
-      if (card.format === 'true_false' || card.format === 'numeric_duel') {
-        setLockingHit(true);
-        setFeedback({
-          ok: false,
-          text: `Мимо! ${card.correctDisplay}`,
-        });
-        clearNextTimer();
-        nextTimerRef.current = setTimeout(() => {
-          const latestRoom = roomRef.current || room;
-          if (latestRoom.phase === 'playing') {
-            dealNextCard(latestRoom, 0);
-          }
-        }, 1400);
-      } else {
-        setFeedback({
-          ok: false,
-          text: 'Мимо! Посмотри подсказку или попробуй ещё раз.',
+      playSound('error');
+      setLockingHit(true);
+      setStreak(0);
+      setMissStreak(nextMissStreak);
+      setLocalWrong((w) => w + 1);
+      setLocalScore((sc) => Math.max(0, sc - penalty.penaltyPoints));
+      setShowHint(true);
+      setFreezeUntil(Date.now() + penalty.freezeMs);
+
+      if (channelRef.current) {
+        const missPayload: PlayerMissPayload = {
+          id: playerId,
+          name: playerName,
+          avatar: playerAvatar,
+          penaltyPoints: penalty.penaltyPoints,
+          bossHeal: penalty.bossHeal,
+        };
+        void channelRef.current.send({
+          type: 'broadcast',
+          event: 'player_miss',
+          payload: missPayload,
         });
       }
+
+      const penaltyNote =
+        room.mode === 'boss'
+          ? `Босс отбил атаку (+${penalty.bossHeal} HP)`
+          : `−${penalty.penaltyPoints} очк.`;
+      const fastNote = penalty.tooFast ? ' Не жми наугад!' : '';
+
+      setFeedback({
+        ok: false,
+        text: `❌ Мимо! ${penaltyNote}.${fastNote} Верный ответ: ${card.correctDisplay}`,
+      });
+
+      clearNextTimer();
+      nextTimerRef.current = setTimeout(() => {
+        const latestRoom = roomRef.current || room;
+        if (latestRoom.phase === 'playing') {
+          dealNextCard(latestRoom, 0);
+        }
+      }, penalty.freezeMs);
     }
   }
 
@@ -499,9 +561,7 @@ export default function ArenaPlayerView({
             {room.topicTitle}
           </div>
           <p className="text-xs sm:text-sm text-slate-500">
-            Смотри на экран — скоро учитель нажмёт <strong>«Начать бой!»</strong>.
-            В комнате уже <strong>{room.players.length}</strong>{' '}
-            {room.players.length === 1 ? 'участник' : 'участников'}.
+            Осторожно: на каждую задачу даётся <strong>1 попытка</strong> — промах замораживает атаку и даёт штраф!
           </p>
 
           <button
@@ -525,6 +585,7 @@ export default function ArenaPlayerView({
       Math.min(100, Math.round((room.bossHp / room.bossMaxHp) * 100))
     );
     const bossStage = getBossStage(room.bossHp, room.bossMaxHp);
+    const accuracy = calcAccuracy(localSolved, localWrong);
 
     return (
       <div className="max-w-xl mx-auto space-y-3.5 pb-28">
@@ -541,7 +602,18 @@ export default function ArenaPlayerView({
               )}
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span
+                className={`px-1.5 py-0.5 rounded-lg font-mono text-[11px] ${
+                  accuracy >= 80
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : accuracy >= 50
+                      ? 'bg-amber-50 text-amber-700'
+                      : 'bg-rose-50 text-rose-700'
+                }`}
+              >
+                🎯 {accuracy}%
+              </span>
               <span className="font-mono text-indigo-700">
                 {room.mode === 'boss'
                   ? `⚔️ ${localDamage}`
@@ -592,12 +664,14 @@ export default function ArenaPlayerView({
           <div
             key={card.id}
             className={`bg-white rounded-3xl border-2 shadow-xs p-5 space-y-4 animate-pop ${
-              card.isSuper
-                ? 'border-amber-400 ring-2 ring-amber-200/80'
-                : 'border-indigo-100'
+              freezeLeftSec > 0
+                ? 'border-rose-400 ring-2 ring-rose-200/80'
+                : card.isSuper
+                  ? 'border-amber-400 ring-2 ring-amber-200/80'
+                  : 'border-indigo-100'
             }`}
           >
-            {/* Метки формата, сложности и пропуск */}
+            {/* Метки формата и сложности */}
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-extrabold">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span
@@ -616,18 +690,13 @@ export default function ArenaPlayerView({
                 </span>
               </div>
 
-              <button
-                type="button"
-                disabled={lockingHit}
-                onClick={() => {
-                  playSound('click');
-                  setStreak(0);
-                  dealNextCard(room, 0);
-                }}
-                className="text-slate-400 hover:text-indigo-600 transition"
-              >
-                Пропустить →
-              </button>
+              {freezeLeftSec > 0 ? (
+                <span className="px-2.5 py-1 rounded-xl bg-rose-600 text-white font-mono tabular-nums animate-pulse">
+                  ❄️ Пауза {freezeLeftSec} с
+                </span>
+              ) : (
+                <span className="text-slate-400">1 попытка</span>
+              )}
             </div>
 
             {/* Условие */}
@@ -660,7 +729,7 @@ export default function ArenaPlayerView({
                         type="button"
                         disabled={lockingHit}
                         onClick={() => handleChoiceTap(opt)}
-                        className={`p-3.5 rounded-2xl border-2 text-sm sm:text-base font-extrabold text-center transition ${cls}`}
+                        className={`p-3.5 rounded-2xl border-2 text-sm sm:text-base font-extrabold text-center transition disabled:cursor-not-allowed ${cls}`}
                       >
                         <MathMarkdown content={opt.label} inline />
                       </button>
@@ -686,7 +755,7 @@ export default function ArenaPlayerView({
                     type="button"
                     disabled={lockingHit}
                     onClick={() => handleTrueFalseTap(true)}
-                    className={`btn-tactile py-3.5 rounded-2xl border-2 text-sm sm:text-base font-extrabold transition ${
+                    className={`btn-tactile py-3.5 rounded-2xl border-2 text-sm sm:text-base font-extrabold transition disabled:cursor-not-allowed ${
                       lockingHit && card.isClaimTrue
                         ? 'bg-emerald-600 border-emerald-800 text-white'
                         : pickedTf === true && !card.isClaimTrue
@@ -700,7 +769,7 @@ export default function ArenaPlayerView({
                     type="button"
                     disabled={lockingHit}
                     onClick={() => handleTrueFalseTap(false)}
-                    className={`btn-tactile py-3.5 rounded-2xl border-2 text-sm sm:text-base font-extrabold transition ${
+                    className={`btn-tactile py-3.5 rounded-2xl border-2 text-sm sm:text-base font-extrabold transition disabled:cursor-not-allowed ${
                       lockingHit && !card.isClaimTrue
                         ? 'bg-emerald-600 border-emerald-800 text-white'
                         : pickedTf === false && card.isClaimTrue
@@ -714,7 +783,7 @@ export default function ArenaPlayerView({
               </div>
             )}
 
-            {/* 3. ДУЭЛЬ ВЫРАЖЕНИЙ (А vs Б) */}
+            {/* 3. ДУЭЛЬ ВЫРАЖЕНИЙ */}
             {card.format === 'numeric_duel' &&
               card.duelLeftPrompt &&
               card.duelRightPrompt && (
@@ -764,7 +833,7 @@ export default function ArenaPlayerView({
                           type="button"
                           disabled={lockingHit}
                           onClick={() => handleDuelTap(key)}
-                          className={`btn-tactile py-3 px-2 rounded-2xl border-2 text-xs sm:text-sm font-extrabold transition ${cls}`}
+                          className={`btn-tactile py-3 px-2 rounded-2xl border-2 text-xs sm:text-sm font-extrabold transition disabled:cursor-not-allowed ${cls}`}
                         >
                           {label}
                         </button>
@@ -790,7 +859,7 @@ export default function ArenaPlayerView({
                   onChange={setInput}
                   onSubmit={handleExactSubmit}
                   placeholder={card.placeholder || 'Введи ответ...'}
-                  className="px-4 py-3 text-center text-base font-bold bg-slate-50 border-2 border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500"
+                  className="px-4 py-3 text-center text-base font-bold bg-slate-50 border-2 border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 disabled:opacity-60"
                 />
                 <button
                   type="submit"
@@ -820,7 +889,7 @@ export default function ArenaPlayerView({
 
             {showHint && (
               <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 animate-pop">
-                <strong>💡 Подсказка:</strong>{' '}
+                <strong>💡 Разбор:</strong>{' '}
                 <MathMarkdown content={card.hint} inline />
               </div>
             )}
@@ -834,9 +903,11 @@ export default function ArenaPlayerView({
      ЭКРАН 4: ФИНАЛ
      ===================================================================== */
   const finalSolved = meFromRoom?.solved ?? localSolved;
+  const finalWrong = meFromRoom?.wrong ?? localWrong;
   const finalDamage = meFromRoom?.damage ?? localDamage;
   const finalScore = meFromRoom?.score ?? localScore;
   const finalBestStreak = meFromRoom?.bestStreak ?? bestStreak;
+  const finalAccuracy = calcAccuracy(finalSolved, finalWrong);
 
   return (
     <div className="max-w-md mx-auto space-y-5 animate-pop">
@@ -876,7 +947,7 @@ export default function ArenaPlayerView({
         </p>
       </div>
 
-      <div className="bg-white rounded-3xl border border-slate-200 p-5 grid grid-cols-3 gap-2.5 text-center">
+      <div className="bg-white rounded-3xl border border-slate-200 p-5 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
         <div className="p-3 rounded-2xl bg-indigo-50 border border-indigo-100">
           <div className="font-mono text-xl font-black text-indigo-700">
             {room.mode === 'boss' ? finalDamage : finalScore}
@@ -890,7 +961,15 @@ export default function ArenaPlayerView({
             {finalSolved}
           </div>
           <div className="text-[10px] font-bold text-slate-500 mt-0.5">
-            решено
+            верно
+          </div>
+        </div>
+        <div className="p-3 rounded-2xl bg-sky-50 border border-sky-100">
+          <div className="font-mono text-xl font-black text-sky-700">
+            🎯 {finalAccuracy}%
+          </div>
+          <div className="text-[10px] font-bold text-slate-500 mt-0.5">
+            точность
           </div>
         </div>
         <div className="p-3 rounded-2xl bg-amber-50 border border-amber-100">

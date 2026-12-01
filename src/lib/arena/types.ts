@@ -90,12 +90,14 @@ export interface ArenaPlayer {
   score: number;
   damage: number;
   solved: number;
+  wrong: number;
   streak: number;
   bestStreak: number;
 }
 
 export interface ArenaHitFeedItem {
   id: string;
+  kind?: 'hit' | 'miss';
   playerName: string;
   avatar: string;
   amount: number;
@@ -108,15 +110,11 @@ export interface ArenaRoomState {
   code: string;
   mode: ArenaMode;
   phase: ArenaPhase;
-  /** Основной ID темы (для обратной совместимости) */
   generatorId: string;
-  /** Полный список тем в боевой колоде */
   generatorIds: string[];
   topicTitle: string;
-  /** Базовая сложность или адаптивная лестница */
   difficulty: TaskDifficulty;
   difficultyMode: ArenaDifficultyMode;
-  /** Режим форматов карточек */
   formatMode: ArenaFormatMode;
   bossId: string;
   bossMaxHp: number;
@@ -143,6 +141,14 @@ export interface PlayerHitPayload {
   streak: number;
   isSuper?: boolean;
   formatLabel?: string;
+}
+
+export interface PlayerMissPayload {
+  id: string;
+  name: string;
+  avatar: string;
+  penaltyPoints: number;
+  bossHeal: number;
 }
 
 export function generateArenaCode(): string {
@@ -194,7 +200,7 @@ export function calcHitReward(
   opts?: {
     difficulty?: TaskDifficulty;
     isSuper?: boolean;
-    isExactInput?: boolean;
+    cardFormat?: ArenaCardFormat;
   }
 ): {
   damage: number;
@@ -203,15 +209,29 @@ export function calcHitReward(
   isSuper: boolean;
 } {
   const diff = opts?.difficulty || 'base';
+  const format = opts?.cardFormat || 'blitz_choice';
   const isCrit = nextStreak >= 3;
   const isSuper = Boolean(opts?.isSuper);
-  const isExact = Boolean(opts?.isExactInput);
 
-  const tierDamage = diff === 'pro' ? 30 : diff === 'standard' ? 25 : 20;
-  const tierPoints = diff === 'pro' ? 140 : diff === 'standard' ? 120 : 100;
+  const tierBonusDmg = diff === 'pro' ? 10 : diff === 'standard' ? 5 : 0;
+  const tierBonusPts = diff === 'pro' ? 40 : diff === 'standard' ? 20 : 0;
 
-  let damage = tierDamage + (isExact ? 5 : 0);
-  let points = tierPoints + (isExact ? 25 : 0);
+  // В «Верно/Ловушка» (50/50) базовая награда ниже, чтобы случайное нажатие не давало плюса
+  const baseDamage =
+    format === 'true_false'
+      ? 15
+      : format === 'exact_input'
+        ? 25
+        : 20;
+  const basePoints =
+    format === 'true_false'
+      ? 60
+      : format === 'exact_input'
+        ? 130
+        : 100;
+
+  let damage = baseDamage + tierBonusDmg;
+  let points = basePoints + tierBonusPts;
 
   if (isCrit) {
     damage = Math.round(damage * 1.45);
@@ -224,6 +244,53 @@ export function calcHitReward(
   }
 
   return { damage, points, isCrit, isSuper };
+}
+
+export function calcMissPenalty(opts: {
+  cardFormat: ArenaCardFormat;
+  consecutiveMisses: number;
+  elapsedMs: number;
+}): {
+  penaltyPoints: number;
+  bossHeal: number;
+  freezeMs: number;
+  tooFast: boolean;
+} {
+  const tooFast = opts.elapsedMs < 1200;
+  const misses = Math.max(1, opts.consecutiveMisses);
+
+  // Штраф сбалансирован так, чтобы при угадывании наугад игрок уходил в 0 или минус
+  const penaltyPoints =
+    opts.cardFormat === 'true_false'
+      ? 65
+      : opts.cardFormat === 'exact_input'
+        ? 30
+        : 50;
+
+  const bossHeal = opts.cardFormat === 'exact_input' ? 10 : 15;
+
+  let freezeMs =
+    opts.cardFormat === 'exact_input'
+      ? misses >= 2
+        ? 3500
+        : 2000
+      : misses === 1
+        ? 2500
+        : misses === 2
+          ? 4000
+          : 6000;
+
+  if (tooFast) {
+    freezeMs += 2000;
+  }
+
+  return { penaltyPoints, bossHeal, freezeMs, tooFast };
+}
+
+export function calcAccuracy(solved: number, wrong: number): number {
+  const total = solved + wrong;
+  if (total <= 0) return 100;
+  return Math.round((solved / total) * 100);
 }
 
 export function formatArenaTimer(totalSec: number): string {

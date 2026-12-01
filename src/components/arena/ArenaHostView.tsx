@@ -12,6 +12,7 @@ import {
 } from '@/lib/math/generators';
 import {
   ARENA_BOSSES,
+  calcAccuracy,
   formatArenaTimer,
   generateArenaCode,
   getBossStage,
@@ -26,6 +27,7 @@ import {
   type ArenaRoomState,
   type PlayerHitPayload,
   type PlayerJoinPayload,
+  type PlayerMissPayload,
 } from '@/lib/arena/types';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 
@@ -214,6 +216,7 @@ export default function ArenaHostView({ onExit }: Props) {
     });
   }, []);
 
+  // Генерация QR-кода для проектора
   useEffect(() => {
     if (!roomCode) return;
     const url = `${window.location.origin}/arena?code=${roomCode}`;
@@ -226,6 +229,7 @@ export default function ArenaHostView({ onExit }: Props) {
       .catch(() => {});
   }, [roomCode]);
 
+  // Подключение к Supabase Realtime каналу комнаты
   useEffect(() => {
     if (!roomCode) return;
 
@@ -260,6 +264,7 @@ export default function ArenaHostView({ onExit }: Props) {
                 score: 0,
                 damage: 0,
                 solved: 0,
+                wrong: 0,
                 streak: 0,
                 bestStreak: 0,
               },
@@ -311,6 +316,7 @@ export default function ArenaHostView({ onExit }: Props) {
                 score: pts,
                 damage: dmg,
                 solved: 1,
+                wrong: 0,
                 streak,
                 bestStreak: streak,
               },
@@ -322,6 +328,7 @@ export default function ArenaHostView({ onExit }: Props) {
 
         const feedItem: ArenaHitFeedItem = {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: 'hit',
           playerName: hit.name || 'Игрок',
           avatar: hit.avatar || '🦊',
           amount: snap.mode === 'boss' ? dmg : pts,
@@ -366,6 +373,72 @@ export default function ArenaHostView({ onExit }: Props) {
           broadcastState(nextState);
         }
       })
+      .on('broadcast', { event: 'player_miss' }, ({ payload }) => {
+        const miss = payload as Partial<PlayerMissPayload>;
+        const snap = stateRef.current;
+        if (!snap || snap.phase !== 'playing' || !miss?.id) return;
+
+        const penalty = Math.max(0, Number(miss.penaltyPoints) || 0);
+        const heal = Math.max(0, Number(miss.bossHeal) || 0);
+
+        const exists = snap.players.some((p) => p.id === miss.id);
+        const nextPlayers: ArenaPlayer[] = exists
+          ? snap.players.map((p) =>
+              p.id === miss.id
+                ? {
+                    ...p,
+                    name: miss.name || p.name,
+                    avatar: miss.avatar || p.avatar,
+                    score: Math.max(0, p.score - penalty),
+                    wrong: (p.wrong || 0) + 1,
+                    streak: 0,
+                  }
+                : p
+            )
+          : [
+              ...snap.players,
+              {
+                id: miss.id,
+                name: miss.name || 'Игрок',
+                avatar: miss.avatar || '🦊',
+                score: 0,
+                damage: 0,
+                solved: 0,
+                wrong: 1,
+                streak: 0,
+                bestStreak: 0,
+              },
+            ];
+
+        const nextHp =
+          snap.mode === 'boss'
+            ? Math.min(snap.bossMaxHp, snap.bossHp + heal)
+            : snap.bossHp;
+
+        const feedItem: ArenaHitFeedItem = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: 'miss',
+          playerName: miss.name || 'Игрок',
+          avatar: miss.avatar || '🦊',
+          amount: snap.mode === 'boss' ? heal : penalty,
+          isCrit: false,
+        };
+        const nextHits = [feedItem, ...snap.recentHits].slice(0, 6);
+
+        playSound('error');
+        setPlayers(nextPlayers);
+        setBossHp(nextHp);
+        setRecentHits(nextHits);
+
+        const nextState: ArenaRoomState = {
+          ...snap,
+          bossHp: nextHp,
+          players: nextPlayers,
+          recentHits: nextHits,
+        };
+        stateRef.current = nextState;
+        broadcastState(nextState);
+      })
       .subscribe((status) => {
         if (cancelled) return;
         if (status === 'SUBSCRIBED') {
@@ -390,6 +463,7 @@ export default function ArenaHostView({ onExit }: Props) {
     };
   }, [roomCode, reconnectTick, supabase, broadcastState]);
 
+  // Авто-переподключение при возврате на вкладку или восстановлении сети
   useEffect(() => {
     if (!roomCode) return;
 
@@ -407,6 +481,7 @@ export default function ArenaHostView({ onExit }: Props) {
     };
   }, [roomCode, channelReady]);
 
+  // Регулярный heartbeat состояния каждые 2.5 сек
   useEffect(() => {
     if (!roomCode || !channelReady) return;
     if (phase !== 'lobby' && phase !== 'playing') return;
@@ -441,6 +516,7 @@ export default function ArenaHostView({ onExit }: Props) {
     [broadcastState]
   );
 
+  // Живой таймер раунда
   useEffect(() => {
     if (phase !== 'playing' || !endsAt) return;
 
@@ -481,6 +557,7 @@ export default function ArenaHostView({ onExit }: Props) {
       score: 0,
       damage: 0,
       solved: 0,
+      wrong: 0,
       streak: 0,
       bestStreak: 0,
     }));
@@ -555,9 +632,12 @@ export default function ArenaHostView({ onExit }: Props) {
   }
 
   const sortedPlayers = useMemo(() => {
-    return [...players].sort((a, b) =>
-      mode === 'boss' ? b.damage - a.damage : b.score - a.score
-    );
+    return [...players].sort((a, b) => {
+      const primaryDiff =
+        mode === 'boss' ? b.damage - a.damage : b.score - a.score;
+      if (primaryDiff !== 0) return primaryDiff;
+      return calcAccuracy(b.solved, b.wrong || 0) - calcAccuracy(a.solved, a.wrong || 0);
+    });
   }, [players, mode]);
 
   const maxMetric = Math.max(
@@ -582,7 +662,7 @@ export default function ArenaHostView({ onExit }: Props) {
               ⚔️ Создать Математическую Арену
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-              Умная колода чередует блиц-выбор, ловушки «Верно/Нет», дуэли чисел и суперудары ×2.
+              Умная колода чередует блиц-выбор, ловушки «Верно/Нет», дуэли чисел и суперудары ×2, а промахи штрафуются.
             </p>
           </div>
           <button
@@ -613,7 +693,7 @@ export default function ArenaHostView({ onExit }: Props) {
               Командный Босс-файт
             </div>
             <p className="text-xs text-slate-600">
-              Весь класс атакует босса вместе! На 50% и 20% HP босс включает фазы, открывая Суперудары ×2.
+              Класс атакует босса вместе! На 50% и 20% HP открываются Суперудары ×2, а промахи лечат босса.
             </p>
           </button>
 
@@ -634,7 +714,7 @@ export default function ArenaHostView({ onExit }: Props) {
               Баттл (Кто быстрее)
             </div>
             <p className="text-xs text-slate-600">
-              Гонка на очки и серии критов. В финале — подиум Топ-3!
+              Гонка на очки и точность. Промахи списывают очки и ставят паузу, в финале — подиум Топ-3!
             </p>
           </button>
         </div>
@@ -643,7 +723,8 @@ export default function ArenaHostView({ onExit }: Props) {
         <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="text-xs font-extrabold text-slate-700">
-              📚 Колода задач: <span className="text-indigo-700">{topicTitle}</span>
+              📚 Колода задач:{' '}
+              <span className="text-indigo-700">{topicTitle}</span>
             </label>
             <button
               type="button"
@@ -907,7 +988,7 @@ export default function ArenaHostView({ onExit }: Props) {
   }
 
   /* =====================================================================
-     ЭКРАН 2: ЛОББИ
+     ЭКРАН 2: ЛОББИ (КОД + QR + СПИСОК ПОДКЛЮЧЁННЫХ УЧЕНИКОВ)
      ===================================================================== */
   if (phase === 'lobby') {
     const diffLabel =
@@ -974,6 +1055,7 @@ export default function ArenaHostView({ onExit }: Props) {
           </div>
         </div>
 
+        {/* Подключённые игроки */}
         <div className="bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
@@ -1024,20 +1106,24 @@ export default function ArenaHostView({ onExit }: Props) {
   }
 
   /* =====================================================================
-     ЭКРАН 3: ЖИВАЯ БИТВА (ПРОЕКТОР)
+     ЭКРАН 3: ЖИВАЯ БИТВА (БОСС-ФАЙТ ИЛИ БАТТЛ НА ПРОЕКТОРЕ)
      ===================================================================== */
   if (phase === 'playing') {
     return (
       <div className="max-w-6xl mx-auto space-y-5">
         <ConfettiBurst burstKey={confettiKey} />
 
+        {/* Верхняя панель статуса */}
         <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="px-3 py-1 rounded-xl bg-slate-900 text-white font-mono text-sm font-black">
               КОД: {roomCode}
             </span>
             {channelReady ? (
-              <span className="px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-extrabold">
+              <span
+                title="Эфир активен — ученики могут заходить по коду"
+                className="px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-extrabold"
+              >
                 🟢 Эфир
               </span>
             ) : (
@@ -1076,6 +1162,7 @@ export default function ArenaHostView({ onExit }: Props) {
 
         {mode === 'boss' ? (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            {/* Сцена с Боссом */}
             <div
               key={bossShakeKey}
               className={`lg:col-span-2 rounded-3xl bg-gradient-to-br ${activeBoss.gradient} text-white p-6 sm:p-8 shadow-xl flex flex-col justify-between gap-6 ${
@@ -1127,41 +1214,54 @@ export default function ArenaHostView({ onExit }: Props) {
               </div>
             </div>
 
+            {/* Правая колонка: лента событий + Топ бойцов */}
             <div className="space-y-4">
               <div className="bg-white rounded-3xl border border-slate-200 p-4 space-y-2.5">
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-rose-600">
-                  💥 Последние удары
+                  💥 Лента боя
                 </h3>
                 {recentHits.length === 0 ? (
                   <p className="text-xs text-slate-400 py-2">
-                    Ждём первый верный ответ от класса...
+                    Ждём первый ответ от класса...
                   </p>
                 ) : (
                   <div className="space-y-1.5">
-                    {recentHits.map((h) => (
-                      <div
-                        key={h.id}
-                        className={`px-3 py-2 rounded-xl text-xs font-extrabold flex items-center justify-between gap-2 animate-pop ${
-                          h.isSuper
-                            ? 'bg-violet-50 border-2 border-violet-400 text-violet-950'
-                            : h.isCrit
-                              ? 'bg-amber-50 border border-amber-300 text-amber-950'
-                              : 'bg-slate-50 border border-slate-200 text-slate-800'
-                        }`}
-                      >
-                        <span className="truncate">
-                          {h.avatar} {h.playerName}
-                        </span>
-                        <span className="font-mono text-rose-600 shrink-0">
-                          −{h.amount}{' '}
-                          {h.isSuper
-                            ? '💥 СУПЕР!'
-                            : h.isCrit
-                              ? '🔥 КРИТ!'
-                              : ''}
-                        </span>
-                      </div>
-                    ))}
+                    {recentHits.map((h) => {
+                      const isMiss = h.kind === 'miss';
+                      return (
+                        <div
+                          key={h.id}
+                          className={`px-3 py-2 rounded-xl text-xs font-extrabold flex items-center justify-between gap-2 animate-pop ${
+                            isMiss
+                              ? 'bg-rose-50 border border-rose-300 text-rose-800'
+                              : h.isSuper
+                                ? 'bg-violet-50 border-2 border-violet-400 text-violet-950'
+                                : h.isCrit
+                                  ? 'bg-amber-50 border border-amber-300 text-amber-950'
+                                  : 'bg-slate-50 border border-slate-200 text-slate-800'
+                          }`}
+                        >
+                          <span className="truncate">
+                            {h.avatar} {h.playerName}
+                          </span>
+                          <span
+                            className={`font-mono shrink-0 ${
+                              isMiss ? 'text-rose-700' : 'text-emerald-700'
+                            }`}
+                          >
+                            {isMiss
+                              ? `🛡️ +${h.amount} HP боссу`
+                              : `−${h.amount} ${
+                                  h.isSuper
+                                    ? '💥 СУПЕР!'
+                                    : h.isCrit
+                                      ? '🔥 КРИТ!'
+                                      : ''
+                                }`}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1171,24 +1271,41 @@ export default function ArenaHostView({ onExit }: Props) {
                   🏆 Лучшие бойцы
                 </h3>
                 <div className="space-y-2">
-                  {sortedPlayers.slice(0, 6).map((p, i) => (
-                    <div
-                      key={p.id}
-                      className="flex items-center justify-between gap-2 text-xs font-bold"
-                    >
-                      <span className="truncate">
-                        {i + 1}. {p.avatar} {p.name}
-                      </span>
-                      <span className="font-mono font-extrabold text-indigo-700 shrink-0">
-                        {p.damage} ур. ({p.solved})
-                      </span>
-                    </div>
-                  ))}
+                  {sortedPlayers.slice(0, 6).map((p, i) => {
+                    const acc = calcAccuracy(p.solved, p.wrong || 0);
+                    return (
+                      <div
+                        key={p.id}
+                        className="flex items-center justify-between gap-2 text-xs font-bold"
+                      >
+                        <span className="truncate">
+                          {i + 1}. {p.avatar} {p.name}
+                        </span>
+                        <span className="font-mono font-extrabold shrink-0 flex items-center gap-1.5">
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] ${
+                              acc >= 80
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : acc >= 50
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-rose-100 text-rose-800'
+                            }`}
+                          >
+                            🎯 {acc}%
+                          </span>
+                          <span className="text-indigo-700">
+                            {p.damage} ур. ({p.solved})
+                          </span>
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>
           </div>
         ) : (
+          /* ГОНКА БАТТЛА */
           <div className="bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 space-y-4">
             <h2 className="text-lg sm:text-xl font-extrabold text-slate-900">
               🏁 Живая таблица лидеров
@@ -1204,9 +1321,10 @@ export default function ArenaHostView({ onExit }: Props) {
                     8,
                     Math.round((p.score / maxMetric) * 100)
                   );
+                  const acc = calcAccuracy(p.solved, p.wrong || 0);
                   return (
                     <div key={p.id} className="space-y-1">
-                      <div className="flex items-center justify-between text-xs sm:text-sm font-extrabold">
+                      <div className="flex items-center justify-between text-xs sm:text-sm font-extrabold gap-2">
                         <span className="flex items-center gap-2 truncate">
                           <span className="w-6 text-slate-400">#{idx + 1}</span>
                           <span className="text-lg">{p.avatar}</span>
@@ -1217,8 +1335,21 @@ export default function ArenaHostView({ onExit }: Props) {
                             </span>
                           )}
                         </span>
-                        <span className="font-mono text-indigo-700 shrink-0 tabular-nums">
-                          {p.score} очк. ({p.solved} зад.)
+                        <span className="font-mono shrink-0 flex items-center gap-2 tabular-nums">
+                          <span
+                            className={`px-2 py-0.5 rounded-lg text-[11px] ${
+                              acc >= 80
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : acc >= 50
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-rose-100 text-rose-800'
+                            }`}
+                          >
+                            🎯 {acc}%
+                          </span>
+                          <span className="text-indigo-700">
+                            {p.score} очк. ({p.solved})
+                          </span>
                         </span>
                       </div>
                       <div className="h-4 rounded-full bg-slate-100 overflow-hidden">
@@ -1245,7 +1376,7 @@ export default function ArenaHostView({ onExit }: Props) {
   }
 
   /* =====================================================================
-     ЭКРАН 4: ФИНАЛ И ПОДИУМ
+     ЭКРАН 4: ФИНАЛЬНЫЙ ПОДИУМ И ПОБЕДА
      ===================================================================== */
   const top3 = sortedPlayers.slice(0, 3);
   const totalSolved = players.reduce((s, p) => s + p.solved, 0);
@@ -1276,6 +1407,7 @@ export default function ArenaHostView({ onExit }: Props) {
         </p>
       </div>
 
+      {/* Подиум Топ-3 */}
       {top3.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
           {top3.map((p, idx) => (
@@ -1300,7 +1432,8 @@ export default function ArenaHostView({ onExit }: Props) {
                 {mode === 'boss' ? `${p.damage} урона` : `${p.score} очков`}
               </div>
               <div className="text-xs font-bold text-slate-500">
-                Решено: {p.solved} · Макс. серия: 🔥 {p.bestStreak}
+                Решено: {p.solved} · 🎯 {calcAccuracy(p.solved, p.wrong || 0)}% · 🔥{' '}
+                {p.bestStreak}
               </div>
             </div>
           ))}
