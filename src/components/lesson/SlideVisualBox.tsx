@@ -6,6 +6,7 @@ import type { SlideVisual } from '@/types/db';
 interface Props {
   visual: SlideVisual;
   large?: boolean;
+  hideAnswers?: boolean;
 }
 
 function clamp(n: number, min: number, max: number): number {
@@ -13,7 +14,11 @@ function clamp(n: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, n));
 }
 
-export default function SlideVisualBox({ visual, large = false }: Props) {
+export default function SlideVisualBox({
+  visual,
+  large = false,
+  hideAnswers = false,
+}: Props) {
   if (visual.kind === 'formula_hero') {
     return (
       <div className="rounded-2xl bg-gradient-to-br from-indigo-600 via-violet-600 to-fuchsia-600 p-5 sm:p-6 text-white text-center shadow-sm space-y-2">
@@ -55,14 +60,16 @@ export default function SlideVisualBox({ visual, large = false }: Props) {
         )}
 
         <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-700">
-            <span>
-              Закрашено {num} из {den} равных частей
-            </span>
-            <span className="px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-800 font-extrabold">
-              {num}/{den}
-            </span>
-          </div>
+          {!hideAnswers && (
+            <div className="flex items-center justify-between text-xs font-bold text-slate-700">
+              <span>
+                Закрашено {num} из {den} равных частей
+              </span>
+              <span className="px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-800 font-extrabold">
+                {num}/{den}
+              </span>
+            </div>
+          )}
           <div
             className="grid gap-1.5"
             style={{ gridTemplateColumns: `repeat(${den}, minmax(0, 1fr))` }}
@@ -76,7 +83,7 @@ export default function SlideVisualBox({ visual, large = false }: Props) {
                     : 'bg-white border-slate-200 text-slate-400'
                 }`}
               >
-                {i < num ? '1/' + den : ''}
+                {!hideAnswers && i < num ? `1/${den}` : ''}
               </div>
             ))}
           </div>
@@ -84,14 +91,16 @@ export default function SlideVisualBox({ visual, large = false }: Props) {
 
         {hasCompare && (
           <div className="space-y-2 pt-2 border-t border-slate-200/80">
-            <div className="flex items-center justify-between text-xs font-bold text-slate-700">
-              <span>
-                Сравним: {cNum} из {cDen} частей
-              </span>
-              <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 font-extrabold">
-                {cNum}/{cDen}
-              </span>
-            </div>
+            {!hideAnswers && (
+              <div className="flex items-center justify-between text-xs font-bold text-slate-700">
+                <span>
+                  Сравним: {cNum} из {cDen} частей
+                </span>
+                <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 font-extrabold">
+                  {cNum}/{cDen}
+                </span>
+              </div>
+            )}
             <div
               className="grid gap-1.5"
               style={{ gridTemplateColumns: `repeat(${cDen}, minmax(0, 1fr))` }}
@@ -105,7 +114,7 @@ export default function SlideVisualBox({ visual, large = false }: Props) {
                       : 'bg-white border-slate-200 text-slate-400'
                   }`}
                 >
-                  {i < cNum ? '1/' + cDen : ''}
+                  {!hideAnswers && i < cNum ? `1/${cDen}` : ''}
                 </div>
               ))}
             </div>
@@ -122,12 +131,28 @@ export default function SlideVisualBox({ visual, large = false }: Props) {
     const span = max - min;
     const toX = (v: number) => 36 + ((clamp(v, min, max) - min) / span) * 448;
 
-    const tickCount = Math.min(10, Math.max(4, Math.round(span)));
-    const ticks = Array.from({ length: tickCount + 1 }, (_, i) => {
-      const val = min + (span * i) / tickCount;
-      return Number(val.toFixed(1));
-    });
+    let ticks: number[] = [];
+    if (Math.abs(span - 1) < 1e-9) {
+      // Отрезок длиной 1 (напр. от 2 до 3) — ровно 10 десятых
+      ticks = Array.from({ length: 11 }, (_, i) =>
+        Number((min + i * 0.1).toFixed(1))
+      );
+    } else if (
+      Number.isInteger(min) &&
+      Number.isInteger(max) &&
+      span >= 2 &&
+      span <= 15
+    ) {
+      // Целые отрезки до 15 — каждый шаг без дробных штрихов
+      ticks = Array.from({ length: span + 1 }, (_, i) => min + i);
+    } else {
+      const tickCount = Math.min(10, Math.max(4, Math.round(span)));
+      ticks = Array.from({ length: tickCount + 1 }, (_, i) =>
+        Number((min + (span * i) / tickCount).toFixed(1))
+      );
+    }
 
+    const isDecimalUnit = Math.abs(span - 1) < 1e-9;
     const jump = visual.jump;
     const jFromX = jump ? toX(jump.from) : 0;
     const jToX = jump ? toX(jump.to) : 0;
@@ -153,26 +178,32 @@ export default function SlideVisualBox({ visual, large = false }: Props) {
           {/* Штрихи и подписи */}
           {ticks.map((val, idx) => {
             const x = toX(val);
+            const isEnd = idx === 0 || idx === ticks.length - 1;
+            const showLabel =
+              !hideAnswers || !isDecimalUnit || isEnd;
+
             return (
               <g key={idx} className="text-slate-500">
                 <line
                   x1={x}
-                  y1={65}
+                  y1={isEnd ? 62 : 65}
                   x2={x}
-                  y2={79}
+                  y2={isEnd ? 82 : 79}
                   stroke="currentColor"
-                  strokeWidth={2}
+                  strokeWidth={isEnd ? 2.5 : 1.8}
                 />
-                <text
-                  x={x}
-                  y={98}
-                  textAnchor="middle"
-                  fontSize={11}
-                  fontWeight={700}
-                  fill="currentColor"
-                >
-                  {val}
-                </text>
+                {showLabel && (
+                  <text
+                    x={x}
+                    y={98}
+                    textAnchor="middle"
+                    fontSize={ticks.length > 11 ? 10 : 11}
+                    fontWeight={isEnd ? 800 : 700}
+                    fill="currentColor"
+                  >
+                    {String(val).replace('.', ',')}
+                  </text>
+                )}
               </g>
             );
           })}
@@ -248,18 +279,28 @@ export default function SlideVisualBox({ visual, large = false }: Props) {
             />
           ))}
         </div>
-        <div className="space-y-1.5 text-center sm:text-left">
-          <div className="text-3xl font-extrabold text-indigo-600 tabular-nums">
-            {pct}%
+        {hideAnswers ? (
+          visual.label && (
+            <div className="text-center sm:text-left">
+              <div className="text-xs sm:text-sm font-bold text-slate-600">
+                {visual.label}
+              </div>
+            </div>
+          )
+        ) : (
+          <div className="space-y-1.5 text-center sm:text-left">
+            <div className="text-3xl font-extrabold text-indigo-600 tabular-nums">
+              {pct}%
+            </div>
+            <div className="text-xs sm:text-sm font-bold text-slate-700">
+              {pct} из 100 клеток ={' '}
+              {String(Number((pct / 100).toFixed(2))).replace('.', ',')}
+            </div>
+            {visual.label && (
+              <div className="text-xs text-slate-500">{visual.label}</div>
+            )}
           </div>
-          <div className="text-xs sm:text-sm font-bold text-slate-700">
-            {pct} из 100 клеток ={' '}
-            {String(Number((pct / 100).toFixed(2))).replace('.', ',')}
-          </div>
-          {visual.label && (
-            <div className="text-xs text-slate-500">{visual.label}</div>
-          )}
-        </div>
+        )}
       </div>
     );
   }
@@ -337,11 +378,15 @@ export default function SlideVisualBox({ visual, large = false }: Props) {
           </text>
         </svg>
         <div className="text-center sm:text-left space-y-1">
-          <div className="text-lg font-extrabold text-slate-900">
-            {deg}° — {angleKind}
-          </div>
+          {!hideAnswers && (
+            <div className="text-lg font-extrabold text-slate-900">
+              {deg}° — {angleKind}
+            </div>
+          )}
           {visual.label && (
-            <p className="text-xs sm:text-sm text-slate-600">{visual.label}</p>
+            <p className="text-xs sm:text-sm font-semibold text-slate-600">
+              {visual.label}
+            </p>
           )}
         </div>
       </div>

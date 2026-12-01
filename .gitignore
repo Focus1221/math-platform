@@ -13,6 +13,11 @@
 /result_parts
 # testing
 /coverage
+/pdf-parts
+/html-to-pdf
+/code_dump
+split-pdf.mjs
+
 
 # next.js
 /.next/

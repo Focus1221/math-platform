@@ -66,6 +66,7 @@ export default function ArenaPlayerView({
   const nextTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastRoundKeyRef = useRef<string>('');
   const finishedCelebratedRef = useRef<boolean>(false);
+  const hasRoomRef = useRef<boolean>(false);
 
   const clearNextTimer = useCallback(() => {
     if (nextTimerRef.current) {
@@ -98,6 +99,8 @@ export default function ArenaPlayerView({
 
   // Подключение к каналу комнаты и синхронизация с проектором
   useEffect(() => {
+    hasRoomRef.current = false;
+
     const channel = supabase.channel(`arena:${roomCode}`, {
       config: { broadcast: { self: false } },
     });
@@ -125,6 +128,7 @@ export default function ArenaPlayerView({
       .on('broadcast', { event: 'state_sync' }, ({ payload }) => {
         const nextRoom = payload as ArenaRoomState;
         if (!nextRoom || nextRoom.code !== roomCode) return;
+        hasRoomRef.current = true;
         setRoom(nextRoom);
       })
       .subscribe((status) => {
@@ -134,8 +138,12 @@ export default function ArenaPlayerView({
         }
       });
 
-    // Страховочный повторный запрос состояния, если учитель открыл канал на секунду позже
+    // Страховочный запрос состояния только пока ученик ещё не получил комнату
     const retryId = setInterval(() => {
+      if (hasRoomRef.current) {
+        clearInterval(retryId);
+        return;
+      }
       if (channelRef.current) {
         void channelRef.current.send({
           type: 'broadcast',
@@ -147,6 +155,7 @@ export default function ArenaPlayerView({
 
     return () => {
       clearInterval(retryId);
+      hasRoomRef.current = false;
       setConnected(false);
       channelRef.current = null;
       void supabase.removeChannel(channel);
@@ -481,7 +490,7 @@ export default function ArenaPlayerView({
               <MathMarkdown content={task.prompt} />
             </div>
 
-            {task.visual && <SlideVisualBox visual={task.visual} />}
+            {task.visual && <SlideVisualBox visual={task.visual} hideAnswers />}
 
             {task.kind === 'choice' && task.options ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

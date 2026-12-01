@@ -189,7 +189,10 @@ function genAddSubFrac(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
     const d = rng.pick([5, 6, 7, 8, 9, 10, 12]);
     if (rng.int(0, 1) === 0) {
       const a = rng.int(1, d - 1);
-      const b = rng.int(1, d - 1);
+      const bChoices = Array.from({ length: d - 1 }, (_, i) => i + 1).filter(
+        (v) => v !== a
+      );
+      const b = rng.pick(bChoices);
       const sum = a + b;
       const ans = formatMixedPlain(sum, d);
       return {
@@ -538,13 +541,16 @@ function genSubMixed(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   const w1 = rng.int(5, 9);
   const w2 = rng.int(1, w1 - 2);
 
-  // Подбираем r1/d1 < r2/d2 для практики займа
-  let r1 = 1;
-  let r2 = d2 - 1;
-  if (r1 * d2 >= r2 * d1) {
-    r1 = 1;
-    r2 = d2 - 1;
+  // Подбираем разнообразные пары r1/d1 < r2/d2 для практики займа
+  const validPairs: [number, number][] = [];
+  for (let cand1 = 1; cand1 < d1; cand1++) {
+    for (let cand2 = 1; cand2 < d2; cand2++) {
+      if (cand1 * d2 < cand2 * d1) {
+        validPairs.push([cand1, cand2]);
+      }
+    }
   }
+  const [r1, r2] = rng.pick(validPairs);
   const m1 = r1 * (L / d1);
   const m2 = r2 * (L / d2);
   const totalN = w1 * L + m1 - (w2 * L + m2);

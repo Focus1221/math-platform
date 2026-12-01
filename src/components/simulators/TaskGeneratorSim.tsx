@@ -285,7 +285,7 @@ export default function TaskGeneratorSim({
         </div>
 
         {/* Встроенная SVG-схема, если задача визуальная */}
-        {task.visual && <SlideVisualBox visual={task.visual} />}
+        {task.visual && <SlideVisualBox visual={task.visual} hideAnswers />}
 
         {/* Ввод ответа или выбор кнопкой в 1 тап */}
         {task.kind === 'choice' && task.options ? (

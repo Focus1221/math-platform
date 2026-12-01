@@ -10,6 +10,7 @@ export interface ArenaBossDef {
   emoji: string;
   gradient: string;
   quarter?: 1 | 2 | 3 | 4;
+  defaultGeneratorId: string;
 }
 
 export const ARENA_BOSSES: ArenaBossDef[] = [
@@ -20,6 +21,7 @@ export const ARENA_BOSSES: ArenaBossDef[] = [
     emoji: '🗿',
     gradient: 'from-indigo-600 via-blue-600 to-cyan-600',
     quarter: 1,
+    defaultGeneratorId: 'q1_equations',
   },
   {
     id: 'dragon',
@@ -28,6 +30,7 @@ export const ARENA_BOSSES: ArenaBossDef[] = [
     emoji: '🐉',
     gradient: 'from-rose-600 via-orange-600 to-amber-500',
     quarter: 2,
+    defaultGeneratorId: 'q2_add_sub_frac',
   },
   {
     id: 'cyborg',
@@ -36,6 +39,7 @@ export const ARENA_BOSSES: ArenaBossDef[] = [
     emoji: '🤖',
     gradient: 'from-emerald-600 via-teal-600 to-sky-600',
     quarter: 3,
+    defaultGeneratorId: 'q3_dec_add_sub',
   },
   {
     id: 'sphinx',
@@ -44,6 +48,7 @@ export const ARENA_BOSSES: ArenaBossDef[] = [
     emoji: '🦁',
     gradient: 'from-amber-500 via-orange-500 to-fuchsia-600',
     quarter: 4,
+    defaultGeneratorId: 'q4_percent_calc',
   },
   {
     id: 'titan',
@@ -51,6 +56,7 @@ export const ARENA_BOSSES: ArenaBossDef[] = [
     title: 'Финальный босс 5 класса',
     emoji: '👾',
     gradient: 'from-violet-700 via-purple-600 to-pink-600',
+    defaultGeneratorId: 'q4_final_review',
   },
 ];
 
@@ -128,6 +134,42 @@ export function pickBossForQuarter(quarter?: number): ArenaBossDef {
   return (
     ARENA_BOSSES.find((b) => b.quarter === quarter) || ARENA_BOSSES[4]
   );
+}
+
+export function pickBossForGenerator(
+  generatorId: string,
+  quarter?: number
+): ArenaBossDef {
+  const byId = (id: string) =>
+    ARENA_BOSSES.find((b) => b.id === id) || ARENA_BOSSES[4];
+
+  if (generatorId === 'q4_final_review') return byId('titan');
+
+  // Десятичные дроби, множества и совместная работа -> Киборг
+  if (
+    generatorId.includes('_dec_') ||
+    generatorId.includes('_sets_') ||
+    generatorId === 'q3_joint_work' ||
+    generatorId === 'q3_soch'
+  ) {
+    return byId('cyborg');
+  }
+
+  // Все темы на обыкновенные дроби (включая 1-ю четверть №15–19 и 3-ю №29) -> Дракон
+  if (
+    generatorId.includes('frac') ||
+    generatorId.includes('mixed') ||
+    generatorId.includes('common') ||
+    generatorId.includes('reciprocal') ||
+    generatorId === 'q2_soch'
+  ) {
+    return byId('dragon');
+  }
+
+  if (generatorId.startsWith('q4_') || quarter === 4) return byId('sphinx');
+  if (generatorId.startsWith('q1_') || quarter === 1) return byId('golem');
+
+  return pickBossForQuarter(quarter);
 }
 
 export function calcHitReward(nextStreak: number): {

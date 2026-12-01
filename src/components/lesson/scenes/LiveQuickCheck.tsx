@@ -134,7 +134,7 @@ export default function LiveQuickCheck({
           <MathMarkdown content={task.prompt} />
         </div>
 
-        {task.visual && <SlideVisualBox visual={task.visual} />}
+        {task.visual && <SlideVisualBox visual={task.visual} hideAnswers />}
 
         {task.kind === 'choice' && task.options ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

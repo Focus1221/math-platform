@@ -14,7 +14,7 @@ import {
   ARENA_BOSSES,
   formatArenaTimer,
   generateArenaCode,
-  pickBossForQuarter,
+  pickBossForGenerator,
   type ArenaHitFeedItem,
   type ArenaMode,
   type ArenaPhase,
@@ -391,7 +391,16 @@ export default function ArenaHostView({ onExit }: Props) {
     setGeneratorId(nextGenId);
     const gen = ALL_GENERATORS[nextGenId];
     if (gen) {
-      setBossId(pickBossForQuarter(gen.quarter).id);
+      setBossId(pickBossForGenerator(nextGenId, gen.quarter).id);
+    }
+  }
+
+  function handleSelectBoss(nextBossId: string) {
+    playSound('click');
+    setBossId(nextBossId);
+    const boss = ARENA_BOSSES.find((b) => b.id === nextBossId);
+    if (boss) {
+      setGeneratorId(boss.defaultGeneratorId);
     }
   }
 
@@ -536,17 +545,14 @@ export default function ArenaHostView({ onExit }: Props) {
           <div className="space-y-3">
             <div className="space-y-1.5">
               <label className="block text-xs font-extrabold text-slate-700">
-                Выбери Босса
+                Выбери Босса (сразу подставит его тему)
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 {ARENA_BOSSES.map((b) => (
                   <button
                     key={b.id}
                     type="button"
-                    onClick={() => {
-                      playSound('click');
-                      setBossId(b.id);
-                    }}
+                    onClick={() => handleSelectBoss(b.id)}
                     className={`p-2.5 rounded-2xl border-2 text-center transition ${
                       bossId === b.id
                         ? 'bg-indigo-50 border-indigo-500 scale-[1.02]'

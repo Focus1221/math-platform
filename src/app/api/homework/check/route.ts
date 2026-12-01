@@ -18,7 +18,33 @@ function normalizeAnswer(val: string): string {
     return normalized.replace(/\s+/, ' ');
   }
 
-  return normalized.replace(/\s+/g, '');
+  const compact = normalized.replace(/\s+/g, '');
+
+  // Убираем незначащие нули в конце десятичной дроби: 3,20 -> 3,2; 5,00 -> 5
+  if (/^-?\d+,\d+$/.test(compact)) {
+    const trimmed = compact.replace(/0+$/, '').replace(/,$/, '');
+    return trimmed === '-0' ? '0' : trimmed;
+  }
+
+  return compact;
+}
+
+function isHomeworkAnswerMatch(userInput: string, correctAnswer: string): boolean {
+  const normUser = normalizeAnswer(userInput);
+  const normKey = normalizeAnswer(correctAnswer);
+  if (!normUser) return false;
+  if (normUser === normKey) return true;
+
+  if (!normKey.includes('=')) {
+    const withoutVar = userInput
+      .trim()
+      .replace(/^[a-zа-яёA-ZА-ЯЁ]{1,6}\s*=\s*/, '');
+    if (withoutVar !== userInput.trim()) {
+      return normalizeAnswer(withoutVar) === normKey;
+    }
+  }
+
+  return false;
 }
 
 export async function POST(request: Request) {
@@ -118,8 +144,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const isCorrect =
-      normalizeAnswer(answerText) === normalizeAnswer(keyRow.correct_answer);
+    const isCorrect = isHomeworkAnswerMatch(answerText, keyRow.correct_answer);
     const score = isCorrect ? task.points : 0;
 
     const { data: submission, error: subErr } = await admin

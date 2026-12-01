@@ -301,7 +301,7 @@ function genDecIntro(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   return {
     signature: `q3-di-words-${w}-${k}-${isThousandths ? 3 : 2}`,
     kind: 'input',
-    prompt: `Запиши цифрами десятичную дробь: **«${w} целых ${wordPart}»**`,
+    prompt: `Запиши цифрами десятичную дробь: **«${w} ${w === 1 ? 'целая' : 'целых'} ${wordPart}»**`,
     answer: ans,
     acceptedAnswers: decAccepted(val),
     placeholder: 'Например: 5,007',

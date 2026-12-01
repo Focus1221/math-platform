@@ -42,6 +42,22 @@ function formatFraction(n: number, d: number): string {
   return rd === 1 ? String(rn) : `${rn}/${rd}`;
 }
 
+function buildAcceptedFracForms(n: number, d: number): string[] {
+  const g = gcd(n, d);
+  const rn = n / g;
+  const rd = d / g;
+  const set = new Set<string>();
+  if (rd === 1) {
+    set.add(String(rn));
+  } else {
+    set.add(`${rn}/${rd}`);
+    if (rn > rd) {
+      set.add(`${Math.floor(rn / rd)} ${rn % rd}/${rd}`);
+    }
+  }
+  return Array.from(set);
+}
+
 /* ============================================================================
    1. Натуральные числа и нуль
    ============================================================================ */
@@ -158,7 +174,6 @@ function genCoordRay(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
         min: 0,
         max: Math.max(10, end + 1),
         points: [{ value: start, label: `A(${start})`, highlight: true }],
-        jump: { from: start, to: end, label: `+${jump}` },
       },
       skillLabel: 'Движение по лучу',
     };
@@ -1344,9 +1359,7 @@ function genFracProperty(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
               kind: 'fraction_bar',
               numerator: n,
               denominator: d,
-              compareNumerator: p,
-              compareDenominator: q,
-              label: 'Равные дроби на полосках',
+              label: `Исходная дробь ${n}/${d}`,
             }
           : null,
       skillLabel: 'Сокращение дроби',
@@ -1387,6 +1400,7 @@ function genFracProperty(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
     kind: 'input',
     prompt: `Сократи дробь (удобнее сокращать множители до умножения!): $$\\frac{${a} \\cdot ${b}}{${c} \\cdot ${d}}$$`,
     answer: ans,
+    acceptedAnswers: buildAcceptedFracForms(top, bot),
     placeholder: 'a/b или число',
     hint: `Найди общие делители у чисел в числителе и знаменателе и раздели на них.`,
     steps: [

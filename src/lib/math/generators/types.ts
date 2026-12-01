@@ -91,7 +91,15 @@ export function normalizeTaskAnswer(val: string): string {
     return normalized.replace(/\s+/, ' ');
   }
 
-  return normalized.replace(/\s+/g, '');
+  const compact = normalized.replace(/\s+/g, '');
+
+  // Убираем незначащие нули в конце десятичной дроби: 3,20 -> 3,2; 5,00 -> 5
+  if (/^-?\d+,\d+$/.test(compact)) {
+    const trimmed = compact.replace(/0+$/, '').replace(/,$/, '');
+    return trimmed === '-0' ? '0' : trimmed;
+  }
+
+  return compact;
 }
 
 export function isTaskAnswerCorrect(
@@ -101,6 +109,24 @@ export function isTaskAnswerCorrect(
   const normInput = normalizeTaskAnswer(userInput);
   if (!normInput) return false;
 
-  const validList = [task.answer, ...(task.acceptedAnswers || [])];
-  return validList.some((ans) => normalizeTaskAnswer(ans) === normInput);
+  const validList = [task.answer, ...(task.acceptedAnswers || [])].map(
+    normalizeTaskAnswer
+  );
+
+  if (validList.includes(normInput)) return true;
+
+  // Засчитываем записи вида "x = 5", "n = 4", "НОД = 6", "x = 1 1/2"
+  const withoutVar = userInput
+    .trim()
+    .replace(/^[a-zа-яёA-ZА-ЯЁ]{1,6}\s*=\s*/, '');
+  if (withoutVar !== userInput.trim()) {
+    const normWithoutVar = normalizeTaskAnswer(withoutVar);
+    if (normWithoutVar) {
+      return validList.some(
+        (ans) => !ans.includes('=') && ans === normWithoutVar
+      );
+    }
+  }
+
+  return false;
 }
