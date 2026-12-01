@@ -3,8 +3,10 @@ import type { SlideVisual } from '@/types/db';
 export type TaskDifficulty = 'base' | 'standard' | 'pro';
 
 export interface GeneratedTask {
-  /** Уникальная подпись задачи для защиты от повторов подряд */
+  /** Уникальная подпись задачи для защиты от повторов подряд (формат: topic::archetype::params) */
   signature: string;
+  /** Явный идентификатор механики (если не задан — вычисляется из signature) */
+  archetype?: string;
   /** Тип ввода: текстовый/числовой ответ или выбор кнопкой в 1 тап */
   kind: 'input' | 'choice';
   /** Условие (поддерживает Markdown и $LaTeX$) */
@@ -74,6 +76,30 @@ export function createRng(seed?: number): MathRng {
       return copy;
     },
   };
+}
+
+/**
+ * Извлекает идентификатор шаблона (механики) из подписи задачи,
+ * чтобы тренажёр и Арена чередовали разные типы заданий подряд.
+ */
+export function extractArchetype(signature: string): string {
+  const parts = signature.split('::');
+  if (parts.length >= 2) {
+    return `${parts[0]}::${parts[1]}`;
+  }
+
+  // Обратная совместимость со старыми сигнатурами вроде "q2-as-same-add-2-3-7"
+  const tokens = signature.split('-');
+  const head: string[] = [];
+  for (const tok of tokens) {
+    if (head.length > 0 && /^\d/.test(tok)) break;
+    head.push(tok);
+  }
+  return head.join('-') || signature;
+}
+
+export function getTaskArchetype(task: GeneratedTask): string {
+  return task.archetype || extractArchetype(task.signature);
 }
 
 export function normalizeTaskAnswer(val: string): string {

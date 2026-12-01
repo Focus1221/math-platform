@@ -4,6 +4,8 @@ import { QUARTER3_GENERATORS } from './quarter3';
 import { QUARTER4_GENERATORS } from './quarter4';
 import {
   createRng,
+  extractArchetype,
+  getTaskArchetype,
   type GeneratedTask,
   type GeneratorEntry,
   type TaskDifficulty,
@@ -218,13 +220,34 @@ export function generateFreshTask(
     return task;
   }
 
-  // До 12 попыток гарантировать задачу, которой не было среди последних
-  for (let attempt = 0; attempt < 12; attempt++) {
-    if (!recentSignatures.includes(task.signature)) {
+  const recentSet = new Set(recentSignatures);
+  const lastArchetype = extractArchetype(
+    recentSignatures[recentSignatures.length - 1]
+  );
+  const recentArchetypes = new Set(
+    recentSignatures.slice(-2).map(extractArchetype)
+  );
+
+  let bestFresh: GeneratedTask | null = null;
+  let bestDiffLast: GeneratedTask | null = null;
+
+  // До 24 попыток подобрать задачу новой механики (не совпадающую с 2 последними) и с новыми числами
+  for (let attempt = 0; attempt < 24; attempt++) {
+    const isFresh = !recentSet.has(task.signature);
+    const arch = getTaskArchetype(task);
+
+    if (isFresh && !recentArchetypes.has(arch)) {
       return task;
     }
+    if (isFresh && arch !== lastArchetype && !bestDiffLast) {
+      bestDiffLast = task;
+    }
+    if (isFresh && !bestFresh) {
+      bestFresh = task;
+    }
+
     task = entry.generate(difficulty, rng);
   }
 
-  return task;
+  return bestDiffLast || bestFresh || task;
 }
