@@ -285,7 +285,8 @@ function genFracIntro(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   if (mode === 2) {
     const p = pickPerson(rng);
     const boys = rng.int(7, 13);
-    const girls = rng.int(6, 12);
+    let girls = rng.int(6, 12);
+    if (girls === boys) girls = boys - 1;
     const total = boys + girls;
     const right = `$\\frac{${girls}}{${total}}$`;
     const w1 = `$\\frac{${girls}}{${boys}}$`;
@@ -306,7 +307,6 @@ function genFracIntro(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
     };
   }
 
-  // Какую часть 2 часов / 2 метров составляет величина
   const variants = [
     { label: 'двух часов', total: 120, val: rng.pick([15, 20, 24, 30, 40, 45, 60]), unit: 'мин' },
     { label: 'двух метров', total: 200, val: rng.pick([20, 25, 40, 50, 75, 80]), unit: 'см' },
@@ -504,22 +504,30 @@ function genFracProperty(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
         [2, 5],
         [3, 5],
       ]);
-      const k1 = rng.pick([4, 6]);
-      const k2 = rng.pick([2, 3]);
-      if (k1 === k2) {
-        // страховка
-      }
+      const [k1, k2] = rng.pick<[number, number]>([
+        [4, 2],
+        [6, 2],
+        [6, 3],
+        [8, 2],
+        [9, 3],
+        [4, 3],
+        [6, 4],
+      ]);
       const n1 = p * k1;
       const d1 = q * k1;
       const d2 = q * k2;
       const ans = p * k2;
+      const isDirectDiv = k1 % k2 === 0;
+      const directDivisor = k1 / k2;
       return {
         signature: `q1_fp::reduce_then_scale::${n1}-${d1}-${d2}`,
         kind: 'input',
         prompt: `Замени дробь $\\frac{${n1}}{${d1}}$ равной ей дробью со знаменателем **$${d2}$**. Запиши новый **числитель**:`,
         answer: String(ans),
         placeholder: 'Числитель...',
-        hint: `Раздели и числитель, и знаменатель дроби $\\frac{${n1}}{${d1}}$ на $${d1 / d2}$ (или сначала сократи до $\\frac{${p}}{${q}}$).`,
+        hint: isDirectDiv
+          ? `Раздели числитель и знаменатель дроби $\\frac{${n1}}{${d1}}$ на $${directDivisor}$ (или сначала сократи до $\\frac{${p}}{${q}}$).`
+          : `Сначала сократи дробь $\\frac{${n1}}{${d1}}$ на $${k1}$ до $\\frac{${p}}{${q}}$, а затем домножь числитель и знаменатель на $${k2}$.`,
         steps: [
           `Сокращаем: $\\frac{${n1}}{${d1}} = \\frac{${p}}{${q}}$.`,
           `Приводим к знаменателю $${d2}$: $\\frac{${p} \\cdot ${k2}}{${q} \\cdot ${k2}} = \\frac{${ans}}{${d2}}$.`,
@@ -552,10 +560,24 @@ function genFracProperty(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   const mode = rng.int(0, 3);
 
   if (mode === 0) {
-    const a = rng.pick([4, 6, 8, 9, 10, 12, 14, 15]);
-    const b = rng.pick([5, 7, 9, 11, 12, 15]);
-    const c = rng.pick([6, 8, 10, 12, 14, 15, 18]);
-    const d = rng.pick([5, 9, 10, 14, 15, 20]);
+    // Гарантируем, что дробь действительно сократима (НОД > 1) и не равна 1
+    let a = 6;
+    let b = 5;
+    let c = 10;
+    let d = 9;
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const ca = rng.pick([4, 6, 8, 9, 10, 12, 14, 15]);
+      const cb = rng.pick([5, 7, 9, 11, 12, 15]);
+      const cc = rng.pick([6, 8, 10, 12, 14, 15, 18]);
+      const cd = rng.pick([5, 9, 10, 14, 15, 20]);
+      if (gcd(ca * cb, cc * cd) > 1 && ca * cb !== cc * cd) {
+        a = ca;
+        b = cb;
+        c = cc;
+        d = cd;
+        break;
+      }
+    }
     const top = a * b;
     const bot = c * d;
     const ans = formatReducedPlain(top, bot);
@@ -786,7 +808,6 @@ function genFracProper(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
       };
     }
 
-    // Сравнение правильной и неправильной без общего знаменателя
     const d1 = rng.pick([7, 9, 11, 13]);
     const n1 = rng.int(2, d1 - 1);
     const d2 = rng.pick([5, 6, 8, 10]);
@@ -1045,7 +1066,6 @@ function genMixedNumbers(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
       };
     }
 
-    // Заём 1 целой (подготовка ко 2-й четверти): w r/d = (w-1) */d
     const d = rng.pick([4, 5, 6, 7, 8, 9]);
     const w = rng.int(3, 8);
     const r = rng.int(1, d - 1);
@@ -1112,7 +1132,6 @@ function genMixedNumbers(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   }
 
   if (mode === 2) {
-    // Практическая задача на округление вверх (банки/коробки)
     const d = rng.pick([3, 4, 5, 6]);
     const full = rng.int(3, 8);
     const rem = rng.int(1, d - 1);
@@ -1133,7 +1152,6 @@ function genMixedNumbers(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
     };
   }
 
-  // Выделить целую часть и сократить дробную
   const basePairs: [number, number][] = [
     [1, 2],
     [1, 3],
@@ -1328,7 +1346,7 @@ function genFracRay(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
         acceptedAnswers: buildAllFracForms(dist, d),
         placeholder: 'a/b',
         hint: `Вычти из правой координаты $\\frac{${b}}{${d}}$ левую $\\frac{${a}}{${d}}$.`,
-        steps: [`$AB = \\frac{${b} - ${a}}{${d}} = \\frac{${dist}}{${d}}${formatMixedPlain(dist, d) !== `${dist}/${d}` ? ` = $${formatMixedLatex(dist, d)}$` : ''}.`],
+        steps: [`$AB = \\frac{${b} - ${a}}{${d}} = \\frac{${dist}}{${d}}$${formatMixedPlain(dist, d) !== `${dist}/${d}` ? ` = $${formatMixedLatex(dist, d)}$` : ''}.`],
         skillLabel: 'Расстояние между дробями',
       };
     }
@@ -1363,7 +1381,6 @@ function genFracRay(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   const mode = rng.int(0, 3);
 
   if (mode === 0) {
-    // К какому целому ближе (нечётный знаменатель гарантирует отсутствие середины)
     const d = rng.pick([5, 7, 9]);
     const w = rng.int(2, 7);
     const r = rng.int(1, d - 1);
@@ -1434,7 +1451,6 @@ function genFracRay(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
     };
   }
 
-  // Классическая тетрадная задача: 1 ед. отрезок = 12 (или 10, 8, 16) клеток
   const cellConfigs: { cells: number; dens: number[] }[] = [
     { cells: 12, dens: [2, 3, 4, 6] },
     { cells: 10, dens: [2, 5] },

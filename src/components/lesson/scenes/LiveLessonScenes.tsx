@@ -1,77 +1,8 @@
 'use client';
 
 import { useState } from 'react';
+import dynamic from 'next/dynamic';
 import { playSound } from '@/lib/audio/sound';
-import LiveQuickCheck from './LiveQuickCheck';
-import {
-  SceneCombineTerms,
-  SceneCoordCompare,
-  SceneCoordRayPoint,
-  SceneDistributiveGrid,
-  SceneDoubleInequality,
-  SceneEquationBalance,
-  SceneEvenSplit,
-  SceneExpressionMachine,
-  SceneMotionFormula,
-  SceneNaturalCounter,
-  ScenePerimeterArea,
-  ScenePlaceValue,
-  SceneSequenceExplorer,
-  SceneSmartGrouping,
-} from './Q1ArithmeticScenes';
-import {
-  SceneDivisibilityProperties,
-  SceneDivisibilityScanner,
-  SceneDivisorRectangles,
-  SceneFactorTree,
-  SceneGcdLcmVisualizer,
-  ScenePowerVisualizer,
-  ScenePrimeSieve,
-} from './Q1DivisibilityScenes';
-import {
-  SceneEquivalentFractions,
-  SceneFractionBar,
-  SceneFractionRay,
-  SceneMixedConverter,
-  SceneProperImproper,
-} from './Q1FractionsScenes';
-import {
-  SceneCommonDenominator,
-  SceneFracAddSub,
-  SceneFracDivision,
-  SceneFracMultiplyGrid,
-  SceneMixedAddCarry,
-  SceneMixedSubBorrow,
-  SceneReciprocalFlip,
-} from './Q2FractionsCalcScenes';
-import {
-  SceneDecimalColumnAddSub,
-  SceneDecimalDivideShift,
-  SceneDecimalFracBridge,
-  SceneDecimalMultiplyCounter,
-  SceneDecimalPlaceValue,
-  SceneDecimalRayCompare,
-  SceneDecimalRoundingHill,
-  SceneDecimalSequenceShop,
-  SceneFractionPartsBar,
-  SceneJointWorkPipes,
-  SceneRunningComma,
-  SceneSetMembership,
-  SceneSetsOperationsInteractive,
-  SceneVennWordBuilder,
-} from './Q3DecimalsSetsScenes';
-import {
-  SceneAngleClassifier,
-  SceneCircleSectorBuilder,
-  SceneCubeNetExplorer,
-  SceneCutFoldShapes,
-  SceneDiagramsSwitch,
-  SceneDiscountTag,
-  ScenePercentSquare,
-  ScenePercentThreeTypes,
-  ScenePolygonBuilder,
-  SceneStatisticsLab,
-} from './Q4GeometryPercentScenes';
 import type { Topic } from '@/types/db';
 
 interface Props {
@@ -138,6 +69,236 @@ interface PackStepDef {
   id: string;
   title: string;
 }
+
+interface DynamicSceneProps {
+  pack: ScenePackId;
+  stepId: string;
+  onSolved: () => void;
+}
+
+function SceneLoaderBox() {
+  return (
+    <div className="min-h-[180px] rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-center text-xs font-bold text-slate-400 animate-pulse">
+      Загружаем интерактивную сцену...
+    </div>
+  );
+}
+
+const LiveQuickCheck = dynamic(() => import('./LiveQuickCheck'), {
+  loading: () => <SceneLoaderBox />,
+});
+
+const Q1ArithmeticPack = dynamic<DynamicSceneProps>(
+  async () => {
+    const m = await import('./Q1ArithmeticScenes');
+    function Q1ArithmeticRenderer({ pack, stepId, onSolved }: DynamicSceneProps) {
+      switch (pack) {
+        case 'q1_natural':
+          if (stepId === 'counter') return <m.SceneNaturalCounter />;
+          if (stepId === 'even') return <m.SceneEvenSplit />;
+          return <m.ScenePlaceValue />;
+        case 'q1_coord_ray':
+          if (stepId === 'point') return <m.SceneCoordRayPoint />;
+          if (stepId === 'compare') return <m.SceneCoordCompare />;
+          return <m.SceneDoubleInequality onSolved={onSolved} />;
+        case 'q1_properties':
+          return stepId === 'group' ? (
+            <m.SceneSmartGrouping />
+          ) : (
+            <m.SceneDistributiveGrid />
+          );
+        case 'q1_expressions':
+          return stepId === 'machine' ? (
+            <m.SceneExpressionMachine />
+          ) : (
+            <m.SceneCombineTerms />
+          );
+        case 'q1_equations':
+          return <m.SceneEquationBalance onSolved={onSolved} />;
+        case 'q1_formulas':
+          return stepId === 'motion' ? (
+            <m.SceneMotionFormula />
+          ) : (
+            <m.ScenePerimeterArea />
+          );
+        case 'q1_sequences':
+          return <m.SceneSequenceExplorer />;
+        default:
+          return null;
+      }
+    }
+    return { default: Q1ArithmeticRenderer };
+  },
+  { loading: () => <SceneLoaderBox /> }
+);
+
+const Q1DivisibilityPack = dynamic<DynamicSceneProps>(
+  async () => {
+    const m = await import('./Q1DivisibilityScenes');
+    function Q1DivisibilityRenderer({ pack }: DynamicSceneProps) {
+      switch (pack) {
+        case 'q1_divisors':
+          return <m.SceneDivisorRectangles />;
+        case 'q1_primes':
+          return <m.ScenePrimeSieve />;
+        case 'q1_div_props':
+          return <m.SceneDivisibilityProperties />;
+        case 'q1_div_rules':
+          return <m.SceneDivisibilityScanner />;
+        case 'q1_powers':
+          return <m.ScenePowerVisualizer />;
+        case 'q1_factorization':
+          return <m.SceneFactorTree />;
+        case 'q1_gcd_lcm':
+          return <m.SceneGcdLcmVisualizer />;
+        default:
+          return null;
+      }
+    }
+    return { default: Q1DivisibilityRenderer };
+  },
+  { loading: () => <SceneLoaderBox /> }
+);
+
+const Q1FractionsPack = dynamic<DynamicSceneProps>(
+  async () => {
+    const m = await import('./Q1FractionsScenes');
+    function Q1FractionsRenderer({ pack }: DynamicSceneProps) {
+      switch (pack) {
+        case 'q1_frac_intro':
+          return <m.SceneFractionBar />;
+        case 'q1_frac_prop':
+          return <m.SceneEquivalentFractions />;
+        case 'q1_frac_proper':
+          return <m.SceneProperImproper />;
+        case 'q1_mixed':
+          return <m.SceneMixedConverter />;
+        case 'q1_frac_ray':
+          return <m.SceneFractionRay />;
+        default:
+          return null;
+      }
+    }
+    return { default: Q1FractionsRenderer };
+  },
+  { loading: () => <SceneLoaderBox /> }
+);
+
+const Q2FractionsCalcPack = dynamic<DynamicSceneProps>(
+  async () => {
+    const m = await import('./Q2FractionsCalcScenes');
+    function Q2FractionsCalcRenderer({ pack, stepId }: DynamicSceneProps) {
+      switch (pack) {
+        case 'q2_common_compare':
+          return <m.SceneCommonDenominator />;
+        case 'q2_add_sub_frac':
+          return <m.SceneFracAddSub />;
+        case 'q2_sub_nat':
+          return <m.SceneMixedSubBorrow />;
+        case 'q2_mixed_both':
+          return stepId === 'addmix' ? (
+            <m.SceneMixedAddCarry />
+          ) : (
+            <m.SceneMixedSubBorrow />
+          );
+        case 'q2_mul_recip':
+          return stepId === 'mulgrid' ? (
+            <m.SceneFracMultiplyGrid />
+          ) : (
+            <m.SceneReciprocalFlip />
+          );
+        case 'q2_div_frac':
+          return <m.SceneFracDivision />;
+        default:
+          return null;
+      }
+    }
+    return { default: Q2FractionsCalcRenderer };
+  },
+  { loading: () => <SceneLoaderBox /> }
+);
+
+const Q3DecimalsSetsPack = dynamic<DynamicSceneProps>(
+  async () => {
+    const m = await import('./Q3DecimalsSetsScenes');
+    function Q3DecimalsSetsRenderer({ pack }: DynamicSceneProps) {
+      switch (pack) {
+        case 'q3_frac_parts':
+          return <m.SceneFractionPartsBar />;
+        case 'q3_joint_work':
+          return <m.SceneJointWorkPipes />;
+        case 'q3_dec_intro':
+          return <m.SceneDecimalPlaceValue />;
+        case 'q3_dec_to_frac':
+          return <m.SceneDecimalFracBridge />;
+        case 'q3_dec_ray_cmp':
+          return <m.SceneDecimalRayCompare />;
+        case 'q3_dec_add_sub':
+          return <m.SceneDecimalColumnAddSub />;
+        case 'q3_dec_mul_nat':
+          return <m.SceneDecimalMultiplyCounter initialMode="nat" />;
+        case 'q3_dec_mul_dec':
+          return <m.SceneDecimalMultiplyCounter initialMode="dec" />;
+        case 'q3_dec_div_nat':
+          return <m.SceneDecimalDivideShift initialMode="nat" />;
+        case 'q3_dec_div_dec':
+          return <m.SceneDecimalDivideShift initialMode="dec" />;
+        case 'q3_dec_pow10_mul':
+          return <m.SceneRunningComma initialMode="mul" />;
+        case 'q3_dec_pow10_div':
+          return <m.SceneRunningComma initialMode="div" />;
+        case 'q3_dec_round':
+          return <m.SceneDecimalRoundingHill />;
+        case 'q3_dec_word_seq':
+          return <m.SceneDecimalSequenceShop />;
+        case 'q3_sets_intro':
+          return <m.SceneSetMembership />;
+        case 'q3_sets_ops':
+          return <m.SceneSetsOperationsInteractive />;
+        case 'q3_sets_venn_word':
+          return <m.SceneVennWordBuilder />;
+        default:
+          return null;
+      }
+    }
+    return { default: Q3DecimalsSetsRenderer };
+  },
+  { loading: () => <SceneLoaderBox /> }
+);
+
+const Q4GeometryPercentPack = dynamic<DynamicSceneProps>(
+  async () => {
+    const m = await import('./Q4GeometryPercentScenes');
+    function Q4GeometryPercentRenderer({ pack }: DynamicSceneProps) {
+      switch (pack) {
+        case 'q4_percent_intro':
+          return <m.ScenePercentSquare />;
+        case 'q4_percent_calc':
+          return <m.ScenePercentThreeTypes />;
+        case 'q4_percent_word':
+          return <m.SceneDiscountTag />;
+        case 'q4_angles':
+          return <m.SceneAngleClassifier />;
+        case 'q4_polygons':
+          return <m.ScenePolygonBuilder />;
+        case 'q4_circle_sector':
+          return <m.SceneCircleSectorBuilder />;
+        case 'q4_diagrams':
+          return <m.SceneDiagramsSwitch />;
+        case 'q4_statistics':
+          return <m.SceneStatisticsLab />;
+        case 'q4_solid_net':
+          return <m.SceneCubeNetExplorer />;
+        case 'q4_cut_fold':
+          return <m.SceneCutFoldShapes />;
+        default:
+          return null;
+      }
+    }
+    return { default: Q4GeometryPercentRenderer };
+  },
+  { loading: () => <SceneLoaderBox /> }
+);
 
 const PACK_STEPS: Record<ScenePackId, PackStepDef[]> = {
   // 1 четверть
@@ -366,6 +527,34 @@ const PACK_STEPS: Record<ScenePackId, PackStepDef[]> = {
   ],
 };
 
+const Q1_ARITHMETIC_SET = new Set<ScenePackId>([
+  'q1_natural',
+  'q1_coord_ray',
+  'q1_properties',
+  'q1_expressions',
+  'q1_equations',
+  'q1_formulas',
+  'q1_sequences',
+]);
+
+const Q1_DIVISIBILITY_SET = new Set<ScenePackId>([
+  'q1_divisors',
+  'q1_primes',
+  'q1_div_props',
+  'q1_div_rules',
+  'q1_powers',
+  'q1_factorization',
+  'q1_gcd_lcm',
+]);
+
+const Q1_FRACTIONS_SET = new Set<ScenePackId>([
+  'q1_frac_intro',
+  'q1_frac_prop',
+  'q1_frac_proper',
+  'q1_mixed',
+  'q1_frac_ray',
+]);
+
 export function detectScenePack(topic: Topic): ScenePackId | null {
   const title = topic.title.toLowerCase();
 
@@ -505,7 +694,8 @@ export default function LiveLessonScenes({
 
   if (!pack) return null;
 
-  const steps = PACK_STEPS[pack];
+  const activePack: ScenePackId = pack;
+  const steps = PACK_STEPS[activePack];
   const totalSteps = steps.length;
   const safeStep = Math.min(step, totalSteps - 1);
   const currentStepId = steps[safeStep].id;
@@ -522,191 +712,58 @@ export default function LiveLessonScenes({
       return <LiveQuickCheck topic={topic} onAllCorrect={markComplete} />;
     }
 
-    switch (pack) {
-      // 1 четверть
-      case 'q1_natural':
-        if (currentStepId === 'counter') return <SceneNaturalCounter />;
-        if (currentStepId === 'even') return <SceneEvenSplit />;
-        return <ScenePlaceValue />;
-
-      case 'q1_coord_ray':
-        if (currentStepId === 'point') return <SceneCoordRayPoint />;
-        if (currentStepId === 'compare') return <SceneCoordCompare />;
-        return <SceneDoubleInequality onSolved={markComplete} />;
-
-      case 'q1_properties':
-        return currentStepId === 'group' ? (
-          <SceneSmartGrouping />
-        ) : (
-          <SceneDistributiveGrid />
-        );
-
-      case 'q1_expressions':
-        return currentStepId === 'machine' ? (
-          <SceneExpressionMachine />
-        ) : (
-          <SceneCombineTerms />
-        );
-
-      case 'q1_equations':
-        return <SceneEquationBalance onSolved={markComplete} />;
-
-      case 'q1_formulas':
-        return currentStepId === 'motion' ? (
-          <SceneMotionFormula />
-        ) : (
-          <ScenePerimeterArea />
-        );
-
-      case 'q1_sequences':
-        return <SceneSequenceExplorer />;
-
-      case 'q1_divisors':
-        return <SceneDivisorRectangles />;
-
-      case 'q1_primes':
-        return <ScenePrimeSieve />;
-
-      case 'q1_div_props':
-        return <SceneDivisibilityProperties />;
-
-      case 'q1_div_rules':
-        return <SceneDivisibilityScanner />;
-
-      case 'q1_powers':
-        return <ScenePowerVisualizer />;
-
-      case 'q1_factorization':
-        return <SceneFactorTree />;
-
-      case 'q1_gcd_lcm':
-        return <SceneGcdLcmVisualizer />;
-
-      case 'q1_frac_intro':
-        return <SceneFractionBar />;
-
-      case 'q1_frac_prop':
-        return <SceneEquivalentFractions />;
-
-      case 'q1_frac_proper':
-        return <SceneProperImproper />;
-
-      case 'q1_mixed':
-        return <SceneMixedConverter />;
-
-      case 'q1_frac_ray':
-        return <SceneFractionRay />;
-
-      // 2 четверть
-      case 'q2_common_compare':
-        return <SceneCommonDenominator />;
-
-      case 'q2_add_sub_frac':
-        return <SceneFracAddSub />;
-
-      case 'q2_sub_nat':
-        return <SceneMixedSubBorrow />;
-
-      case 'q2_mixed_both':
-        return currentStepId === 'addmix' ? (
-          <SceneMixedAddCarry />
-        ) : (
-          <SceneMixedSubBorrow />
-        );
-
-      case 'q2_mul_recip':
-        return currentStepId === 'mulgrid' ? (
-          <SceneFracMultiplyGrid />
-        ) : (
-          <SceneReciprocalFlip />
-        );
-
-      case 'q2_div_frac':
-        return <SceneFracDivision />;
-
-      // 3 четверть
-      case 'q3_frac_parts':
-        return <SceneFractionPartsBar />;
-
-      case 'q3_joint_work':
-        return <SceneJointWorkPipes />;
-
-      case 'q3_dec_intro':
-        return <SceneDecimalPlaceValue />;
-
-      case 'q3_dec_to_frac':
-        return <SceneDecimalFracBridge />;
-
-      case 'q3_dec_ray_cmp':
-        return <SceneDecimalRayCompare />;
-
-      case 'q3_dec_add_sub':
-        return <SceneDecimalColumnAddSub />;
-
-      case 'q3_dec_mul_nat':
-        return <SceneDecimalMultiplyCounter initialMode="nat" />;
-
-      case 'q3_dec_mul_dec':
-        return <SceneDecimalMultiplyCounter initialMode="dec" />;
-
-      case 'q3_dec_div_nat':
-        return <SceneDecimalDivideShift initialMode="nat" />;
-
-      case 'q3_dec_div_dec':
-        return <SceneDecimalDivideShift initialMode="dec" />;
-
-      case 'q3_dec_pow10_mul':
-        return <SceneRunningComma initialMode="mul" />;
-
-      case 'q3_dec_pow10_div':
-        return <SceneRunningComma initialMode="div" />;
-
-      case 'q3_dec_round':
-        return <SceneDecimalRoundingHill />;
-
-      case 'q3_dec_word_seq':
-        return <SceneDecimalSequenceShop />;
-
-      case 'q3_sets_intro':
-        return <SceneSetMembership />;
-
-      case 'q3_sets_ops':
-        return <SceneSetsOperationsInteractive />;
-
-      case 'q3_sets_venn_word':
-        return <SceneVennWordBuilder />;
-
-      // 4 четверть
-      case 'q4_percent_intro':
-        return <ScenePercentSquare />;
-
-      case 'q4_percent_calc':
-        return <ScenePercentThreeTypes />;
-
-      case 'q4_percent_word':
-        return <SceneDiscountTag />;
-
-      case 'q4_angles':
-        return <SceneAngleClassifier />;
-
-      case 'q4_polygons':
-        return <ScenePolygonBuilder />;
-
-      case 'q4_circle_sector':
-        return <SceneCircleSectorBuilder />;
-
-      case 'q4_diagrams':
-        return <SceneDiagramsSwitch />;
-
-      case 'q4_statistics':
-        return <SceneStatisticsLab />;
-
-      case 'q4_solid_net':
-        return <SceneCubeNetExplorer />;
-
-      case 'q4_cut_fold':
-        return <SceneCutFoldShapes />;
+    if (Q1_ARITHMETIC_SET.has(activePack)) {
+      return (
+        <Q1ArithmeticPack
+          pack={activePack}
+          stepId={currentStepId}
+          onSolved={markComplete}
+        />
+      );
     }
+    if (Q1_DIVISIBILITY_SET.has(activePack)) {
+      return (
+        <Q1DivisibilityPack
+          pack={activePack}
+          stepId={currentStepId}
+          onSolved={markComplete}
+        />
+      );
+    }
+    if (Q1_FRACTIONS_SET.has(activePack)) {
+      return (
+        <Q1FractionsPack
+          pack={activePack}
+          stepId={currentStepId}
+          onSolved={markComplete}
+        />
+      );
+    }
+    if (activePack.startsWith('q2_')) {
+      return (
+        <Q2FractionsCalcPack
+          pack={activePack}
+          stepId={currentStepId}
+          onSolved={markComplete}
+        />
+      );
+    }
+    if (activePack.startsWith('q3_')) {
+      return (
+        <Q3DecimalsSetsPack
+          pack={activePack}
+          stepId={currentStepId}
+          onSolved={markComplete}
+        />
+      );
+    }
+    return (
+      <Q4GeometryPercentPack
+        pack={activePack}
+        stepId={currentStepId}
+        onSolved={markComplete}
+      />
+    );
   }
 
   return (
@@ -738,7 +795,7 @@ export default function LiveLessonScenes({
       )}
 
       {/* Содержимое активной сцены */}
-      <div key={`${pack}-${currentStepId}`} className="animate-pop">
+      <div key={`${activePack}-${currentStepId}`} className="animate-pop">
         {renderStepContent()}
       </div>
 

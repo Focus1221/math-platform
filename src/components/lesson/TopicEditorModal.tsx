@@ -99,6 +99,22 @@ export default function TopicEditorModal({
       return;
     }
     setSaving(true);
+
+    // Очищаем загруженные файлы этой темы в бакете lesson-materials
+    const { data: matRows } = await supabase
+      .from('materials')
+      .select('storage_path')
+      .eq('topic_id', topic.id)
+      .not('storage_path', 'is', null);
+
+    const storagePaths = (matRows || [])
+      .map((m) => m.storage_path)
+      .filter((p): p is string => typeof p === 'string' && p.length > 0);
+
+    if (storagePaths.length > 0) {
+      await supabase.storage.from('lesson-materials').remove(storagePaths);
+    }
+
     const { error } = await supabase.from('topics').delete().eq('id', topic.id);
     setSaving(false);
 

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { createServerSupabase } from '@/lib/supabase/server';
 import { createAdminSupabase } from '@/lib/supabase/admin';
+import { assertTeacherOwnsClassroom } from '@/lib/auth/teacherAccess';
 import PrintCardsClient, {
   type PrintableCard,
 } from '@/components/teacher/PrintCardsClient';
@@ -51,12 +52,7 @@ async function CardsContent({
     );
   }
 
-  const { data: classroom } = await admin
-    .from('classrooms')
-    .select('id, name')
-    .eq('id', classroomId)
-    .single();
-
+  const classroom = await assertTeacherOwnsClassroom(admin, user.id, classroomId);
   if (!classroom) notFound();
 
   const [{ data: profiles }, { data: accessCards }] = await Promise.all([

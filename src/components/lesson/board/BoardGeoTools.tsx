@@ -82,12 +82,19 @@ export default function BoardGeoTools({
 }: Props) {
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const [box, setBox] = useState({ w: 400, h: 520 });
+  const [customProtractor, setCustomProtractor] = useState<ProtractorState | null>(
+    null
+  );
 
-  const [protractor, setProtractor] = useState<ProtractorState>({
-    cx: 200,
-    cy: 260,
-    angle: 0,
-  });
+  const showRulerRef = useRef(showRuler);
+  const rulerRef = useRef(ruler);
+  const onRulerChangeRef = useRef(onRulerChange);
+
+  useEffect(() => {
+    showRulerRef.current = showRuler;
+    rulerRef.current = ruler;
+    onRulerChangeRef.current = onRulerChange;
+  }, [showRuler, ruler, onRulerChange]);
 
   useEffect(() => {
     const el = overlayRef.current;
@@ -95,27 +102,56 @@ export default function BoardGeoTools({
 
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        setBox({ w: rect.width, h: rect.height });
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const w = rect.width;
+      const h = rect.height;
+      setBox((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+
+      if (showRulerRef.current) {
+        const cur = rulerRef.current;
+        const maxLen = Math.max(140, Math.floor(w - 32));
+        const nextLen = Math.min(cur.length, maxLen);
+        const nextX = clamp(cur.x, -nextLen * 0.5, Math.max(12, w - 48));
+        const nextY = clamp(cur.y, 48, Math.max(48, h - 60));
+
+        if (nextLen !== cur.length || nextX !== cur.x || nextY !== cur.y) {
+          onRulerChangeRef.current({
+            ...cur,
+            x: nextX,
+            y: nextY,
+            length: nextLen,
+          });
+        }
       }
     };
 
-    updateSize();
     const obs = new ResizeObserver(updateSize);
     obs.observe(el);
-    return () => obs.disconnect();
+    const rafId = requestAnimationFrame(updateSize);
+    return () => {
+      cancelAnimationFrame(rafId);
+      obs.disconnect();
+    };
   }, []);
 
   const protractorR = Math.max(82, Math.min(132, Math.floor((box.w - 44) / 2)));
 
-  useEffect(() => {
-    if (!showProtractor) return;
-    setProtractor({
-      cx: Math.round(box.w / 2),
-      cy: Math.round(clamp(box.h * 0.56, protractorR + 58, box.h - 90)),
-      angle: 0,
-    });
-  }, [showProtractor]);
+  const defaultProtractor: ProtractorState = {
+    cx: Math.round(box.w / 2),
+    cy: Math.round(
+      clamp(box.h * 0.56, protractorR + 58, Math.max(protractorR + 58, box.h - 90))
+    ),
+    angle: 0,
+  };
+
+  const protractor: ProtractorState = customProtractor
+    ? {
+        cx: clamp(customProtractor.cx, 40, Math.max(40, box.w - 40)),
+        cy: clamp(customProtractor.cy, 60, Math.max(60, box.h - 40)),
+        angle: customProtractor.angle,
+      }
+    : defaultProtractor;
 
   const dragRef = useRef<{
     kind: 'ruler-move' | 'ruler-rotate' | 'protractor-move' | 'protractor-rotate';
@@ -161,22 +197,23 @@ export default function BoardGeoTools({
         angle: snapAngle(d.origAngle + (currAngle - d.startPointerAngle)),
       });
     } else if (d.kind === 'protractor-move') {
-      setProtractor((prev) => ({
-        ...prev,
-        cx: clamp(d.origX + dx, 40, box.w - 40),
-        cy: clamp(d.origY + dy, 60, box.h - 40),
-      }));
+      setCustomProtractor({
+        cx: clamp(d.origX + dx, 40, Math.max(40, box.w - 40)),
+        cy: clamp(d.origY + dy, 60, Math.max(60, box.h - 40)),
+        angle: d.origAngle,
+      });
     } else if (d.kind === 'protractor-rotate') {
       const currAngle = getPointerAngleFromPivot(
         e.clientX,
         e.clientY,
-        protractor.cx,
-        protractor.cy
+        d.origX,
+        d.origY
       );
-      setProtractor((prev) => ({
-        ...prev,
+      setCustomProtractor({
+        cx: d.origX,
+        cy: d.origY,
         angle: snapAngle(d.origAngle + (currAngle - d.startPointerAngle)),
-      }));
+      });
     }
   }
 
@@ -403,6 +440,7 @@ export default function BoardGeoTools({
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
+              setCustomProtractor(null);
               onCloseProtractor();
             }}
             title="Убрать транспортир"

@@ -77,6 +77,17 @@ const FORMAT_OPTIONS: {
   },
 ];
 
+function clampInt(raw: unknown, min: number, max: number): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return min;
+  return Math.max(min, Math.min(max, Math.round(num)));
+}
+
+function cleanPlayerName(raw: unknown, fallback = 'Игрок'): string {
+  const text = String(raw || '').trim().slice(0, 24);
+  return text || fallback;
+}
+
 export default function ArenaHostView({ onExit }: Props) {
   const supabase = useMemo(() => createClient(), []);
 
@@ -244,6 +255,9 @@ export default function ArenaHostView({ onExit }: Props) {
         const data = payload as Partial<PlayerJoinPayload>;
         if (!data?.id || !data?.name) return;
 
+        const safeName = cleanPlayerName(data.name);
+        const safeAvatar = String(data.avatar || '🦊').slice(0, 4);
+
         playSound('click');
         const snap = stateRef.current;
         if (!snap) return;
@@ -252,15 +266,15 @@ export default function ArenaHostView({ onExit }: Props) {
         const nextPlayers = exists
           ? snap.players.map((p) =>
               p.id === data.id
-                ? { ...p, name: data.name!, avatar: data.avatar || p.avatar }
+                ? { ...p, name: safeName, avatar: safeAvatar || p.avatar }
                 : p
             )
           : [
               ...snap.players,
               {
                 id: data.id,
-                name: data.name,
-                avatar: data.avatar || '🦊',
+                name: safeName,
+                avatar: safeAvatar,
                 score: 0,
                 damage: 0,
                 solved: 0,
@@ -285,11 +299,14 @@ export default function ArenaHostView({ onExit }: Props) {
         const snap = stateRef.current;
         if (!snap || snap.phase !== 'playing' || !hit?.id) return;
 
-        const dmg = Math.max(0, Number(hit.damage) || 0);
-        const pts = Math.max(0, Number(hit.points) || 0);
-        const streak = Math.max(0, Number(hit.streak) || 0);
-        const isCrit = streak >= 3;
         const isSuper = Boolean(hit.isSuper);
+        // Верхние границы соответствуют максимумам calcHitReward (защита от подмены пакетов)
+        const dmg = clampInt(hit.damage, 0, isSuper ? 110 : 60);
+        const pts = clampInt(hit.points, 0, isSuper ? 700 : 360);
+        const streak = clampInt(hit.streak, 0, 100);
+        const isCrit = streak >= 3;
+        const safeName = cleanPlayerName(hit.name);
+        const safeAvatar = String(hit.avatar || '🦊').slice(0, 4);
 
         const exists = snap.players.some((p) => p.id === hit.id);
         const nextPlayers: ArenaPlayer[] = exists
@@ -297,8 +314,8 @@ export default function ArenaHostView({ onExit }: Props) {
               p.id === hit.id
                 ? {
                     ...p,
-                    name: hit.name || p.name,
-                    avatar: hit.avatar || p.avatar,
+                    name: hit.name ? safeName : p.name,
+                    avatar: hit.avatar ? safeAvatar : p.avatar,
                     score: p.score + pts,
                     damage: p.damage + dmg,
                     solved: p.solved + 1,
@@ -311,8 +328,8 @@ export default function ArenaHostView({ onExit }: Props) {
               ...snap.players,
               {
                 id: hit.id,
-                name: hit.name || 'Игрок',
-                avatar: hit.avatar || '🦊',
+                name: safeName,
+                avatar: safeAvatar,
                 score: pts,
                 damage: dmg,
                 solved: 1,
@@ -329,12 +346,14 @@ export default function ArenaHostView({ onExit }: Props) {
         const feedItem: ArenaHitFeedItem = {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           kind: 'hit',
-          playerName: hit.name || 'Игрок',
-          avatar: hit.avatar || '🦊',
+          playerName: safeName,
+          avatar: safeAvatar,
           amount: snap.mode === 'boss' ? dmg : pts,
           isCrit,
           isSuper,
-          formatLabel: hit.formatLabel,
+          formatLabel: hit.formatLabel
+            ? String(hit.formatLabel).slice(0, 32)
+            : undefined,
         };
         const nextHits = [feedItem, ...snap.recentHits].slice(0, 6);
 
@@ -378,8 +397,10 @@ export default function ArenaHostView({ onExit }: Props) {
         const snap = stateRef.current;
         if (!snap || snap.phase !== 'playing' || !miss?.id) return;
 
-        const penalty = Math.max(0, Number(miss.penaltyPoints) || 0);
-        const heal = Math.max(0, Number(miss.bossHeal) || 0);
+        const penalty = clampInt(miss.penaltyPoints, 0, 80);
+        const heal = clampInt(miss.bossHeal, 0, 20);
+        const safeName = cleanPlayerName(miss.name);
+        const safeAvatar = String(miss.avatar || '🦊').slice(0, 4);
 
         const exists = snap.players.some((p) => p.id === miss.id);
         const nextPlayers: ArenaPlayer[] = exists
@@ -387,8 +408,8 @@ export default function ArenaHostView({ onExit }: Props) {
               p.id === miss.id
                 ? {
                     ...p,
-                    name: miss.name || p.name,
-                    avatar: miss.avatar || p.avatar,
+                    name: miss.name ? safeName : p.name,
+                    avatar: miss.avatar ? safeAvatar : p.avatar,
                     score: Math.max(0, p.score - penalty),
                     wrong: (p.wrong || 0) + 1,
                     streak: 0,
@@ -399,8 +420,8 @@ export default function ArenaHostView({ onExit }: Props) {
               ...snap.players,
               {
                 id: miss.id,
-                name: miss.name || 'Игрок',
-                avatar: miss.avatar || '🦊',
+                name: safeName,
+                avatar: safeAvatar,
                 score: 0,
                 damage: 0,
                 solved: 0,
@@ -418,8 +439,8 @@ export default function ArenaHostView({ onExit }: Props) {
         const feedItem: ArenaHitFeedItem = {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           kind: 'miss',
-          playerName: miss.name || 'Игрок',
-          avatar: miss.avatar || '🦊',
+          playerName: safeName,
+          avatar: safeAvatar,
           amount: snap.mode === 'boss' ? heal : penalty,
           isCrit: false,
         };
@@ -481,10 +502,9 @@ export default function ArenaHostView({ onExit }: Props) {
     };
   }, [roomCode, channelReady]);
 
-  // Регулярный heartbeat состояния каждые 2.5 сек
+  // Регулярный heartbeat состояния каждые 2.5 сек во всех фазах (включая finished)
   useEffect(() => {
     if (!roomCode || !channelReady) return;
-    if (phase !== 'lobby' && phase !== 'playing') return;
 
     const id = setInterval(() => {
       if (stateRef.current) {
@@ -493,7 +513,7 @@ export default function ArenaHostView({ onExit }: Props) {
     }, 2500);
 
     return () => clearInterval(id);
-  }, [roomCode, channelReady, phase, broadcastState]);
+  }, [roomCode, channelReady, broadcastState]);
 
   const finishGame = useCallback(
     (isVictory: boolean) => {
@@ -625,10 +645,6 @@ export default function ArenaHostView({ onExit }: Props) {
   function handleSelectBoss(nextBossId: string) {
     playSound('click');
     setBossId(nextBossId);
-    const boss = ARENA_BOSSES.find((b) => b.id === nextBossId);
-    if (boss && selectedGeneratorIds.length === 1) {
-      setSelectedGeneratorIds([boss.defaultGeneratorId]);
-    }
   }
 
   const sortedPlayers = useMemo(() => {

@@ -1,32 +1,61 @@
 import { NextResponse } from 'next/server';
-import { createServerSupabase } from '@/lib/supabase/server';
-import { createAdminSupabase } from '@/lib/supabase/admin';
 import {
+  assertTeacherOwnsClassroom,
+  requireTeacher,
+  type AdminClient,
+} from '@/lib/auth/teacherAccess';
+import {
+  STUDENT_EMAIL_DOMAIN,
   buildBaseLogin,
   generatePinCode,
   studentLoginToEmail,
   studentPinToPassword,
 } from '@/lib/auth/studentLogin';
 
+async function collectUsedLogins(admin: AdminClient): Promise<Set<string>> {
+  const used = new Set<string>();
+  const pageSize = 1000;
+
+  let from = 0;
+  while (true) {
+    const { data } = await admin
+      .from('student_access_cards')
+      .select('login_username')
+      .range(from, from + pageSize - 1);
+
+    const batch = data || [];
+    for (const c of batch) {
+      if (c.login_username) used.add(String(c.login_username).toLowerCase());
+    }
+    if (batch.length < pageSize) break;
+    from += pageSize;
+  }
+
+  const suffix = `@${STUDENT_EMAIL_DOMAIN}`;
+  let page = 1;
+  while (true) {
+    const { data } = await admin.auth.admin.listUsers({
+      page,
+      perPage: pageSize,
+    });
+    const users = data?.users || [];
+    for (const u of users) {
+      const email = (u.email || '').toLowerCase();
+      if (email.endsWith(suffix)) {
+        used.add(email.slice(0, -suffix.length));
+      }
+    }
+    if (users.length < pageSize) break;
+    page++;
+  }
+
+  return used;
+}
+
 export async function POST(request: Request) {
   try {
-    const supabase = await createServerSupabase();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: 'Нужен вход в аккаунт' }, { status: 401 });
-    }
-
-    const admin = createAdminSupabase();
-    const { data: me } = await admin
-      .from('profiles')
-      .select('role')
-      .eq('id', user.id)
-      .single();
-
-    if (me?.role !== 'teacher') {
+    const ctx = await requireTeacher();
+    if (!ctx) {
       return NextResponse.json({ error: 'Доступ только для учителя' }, { status: 403 });
     }
 
@@ -35,17 +64,23 @@ export async function POST(request: Request) {
     const rawNames = String(body.namesText || '');
 
     if (!classroomId) {
-      return NextResponse.json({ error: 'Выберите класс для добавления учеников.' }, { status: 400 });
+      return NextResponse.json(
+        { error: 'Выберите класс для добавления учеников.' },
+        { status: 400 }
+      );
     }
 
-    const { data: classroom } = await admin
-      .from('classrooms')
-      .select('id, name, grade_number')
-      .eq('id', classroomId)
-      .single();
+    const classroom = await assertTeacherOwnsClassroom(
+      ctx.admin,
+      ctx.userId,
+      classroomId
+    );
 
     if (!classroom) {
-      return NextResponse.json({ error: 'Класс не найден.' }, { status: 404 });
+      return NextResponse.json(
+        { error: 'Класс не найден или принадлежит другому учителю.' },
+        { status: 403 }
+      );
     }
 
     const names = rawNames
@@ -61,14 +96,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // Загружаем уже занятые логины, чтобы гарантировать уникальность
-    const { data: existingCards } = await admin
-      .from('student_access_cards')
-      .select('login_username');
-
-    const usedLogins = new Set<string>(
-      (existingCards || []).map((c) => c.login_username.toLowerCase())
-    );
+    const usedLogins = await collectUsedLogins(ctx.admin);
 
     const created: {
       id: string;
@@ -94,21 +122,25 @@ export async function POST(request: Request) {
       const email = studentLoginToEmail(login);
       const password = studentPinToPassword(pin);
 
-      const { data: authData, error: authErr } = await admin.auth.admin.createUser({
-        email,
-        password,
-        email_confirm: true,
-        user_metadata: { full_name: fullName },
-      });
+      const { data: authData, error: authErr } =
+        await ctx.admin.auth.admin.createUser({
+          email,
+          password,
+          email_confirm: true,
+          user_metadata: { full_name: fullName },
+        });
 
       if (authErr || !authData.user) {
-        failed.push({ name: fullName, reason: authErr?.message || 'Ошибка создания' });
+        failed.push({
+          name: fullName,
+          reason: authErr?.message || 'Ошибка создания',
+        });
         continue;
       }
 
       const studentId = authData.user.id;
 
-      await admin.from('profiles').upsert({
+      const { error: profErr } = await ctx.admin.from('profiles').upsert({
         id: studentId,
         full_name: fullName,
         role: 'student',
@@ -117,13 +149,27 @@ export async function POST(request: Request) {
         classroom_id: classroom.id,
       });
 
-      await admin.from('student_access_cards').upsert({
-        student_id: studentId,
-        classroom_id: classroom.id,
-        login_username: login,
-        pin_code: pin,
-        updated_at: new Date().toISOString(),
-      });
+      if (profErr) {
+        await ctx.admin.auth.admin.deleteUser(studentId);
+        failed.push({ name: fullName, reason: profErr.message });
+        continue;
+      }
+
+      const { error: cardErr } = await ctx.admin
+        .from('student_access_cards')
+        .upsert({
+          student_id: studentId,
+          classroom_id: classroom.id,
+          login_username: login,
+          pin_code: pin,
+          updated_at: new Date().toISOString(),
+        });
+
+      if (cardErr) {
+        await ctx.admin.auth.admin.deleteUser(studentId);
+        failed.push({ name: fullName, reason: cardErr.message });
+        continue;
+      }
 
       created.push({
         id: studentId,

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import { useGamification } from '@/hooks/useGamification';
@@ -8,12 +9,6 @@ import { PRACTICE_STAR_TARGET } from '@/lib/gamification';
 import GamificationHeader from '@/components/gamification/GamificationHeader';
 import ThemePicker from '@/components/layout/ThemePicker';
 import TheoryTab from './TheoryTab';
-import InteractiveTab from './InteractiveTab';
-import HomeworkTab from './HomeworkTab';
-import AiTutorTab from './AiTutorTab';
-import TopicEditorModal from './TopicEditorModal';
-import ScheduleTopicModal from './ScheduleTopicModal';
-import BoardDrawOverlay from './BoardDrawOverlay';
 import type { BoardViewMode } from './board/boardTypes';
 import ConfettiBurst from '@/components/ui/ConfettiBurst';
 import { cleanSectionName, getScheduleBadge } from '@/lib/format/cleanTopic';
@@ -25,6 +20,41 @@ import type {
   Profile,
   Topic,
 } from '@/types/db';
+
+const TabSkeleton = ({ label }: { label: string }) => (
+  <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center text-sm font-semibold text-slate-500 animate-pulse">
+    {label}
+  </div>
+);
+
+const InteractiveTab = dynamic(() => import('./InteractiveTab'), {
+  loading: () => <TabSkeleton label="Загружаем интерактивную лабораторию..." />,
+});
+
+const HomeworkTab = dynamic(() => import('./HomeworkTab'), {
+  loading: () => <TabSkeleton label="Загружаем домашнее задание..." />,
+});
+
+const AiTutorTab = dynamic(() => import('./AiTutorTab'), {
+  loading: () => <TabSkeleton label="Просыпается тьютор Сократ..." />,
+});
+
+const TopicEditorModal = dynamic(() => import('./TopicEditorModal'), {
+  ssr: false,
+});
+
+const ScheduleTopicModal = dynamic(() => import('./ScheduleTopicModal'), {
+  ssr: false,
+});
+
+const BoardDrawOverlay = dynamic(() => import('./BoardDrawOverlay'), {
+  ssr: false,
+  loading: () => (
+    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center text-sm font-bold text-white">
+      Открываем интерактивную доску...
+    </div>
+  ),
+});
 
 interface ClassroomOption {
   id: string;
@@ -133,6 +163,11 @@ export default function CourseWorkspace({
 
   const tabsNavRef = useRef<HTMLElement | null>(null);
   const teacherMenuRef = useRef<HTMLDivElement | null>(null);
+  const completedIdsRef = useRef<string[]>(initialCompletedIds);
+
+  useEffect(() => {
+    completedIdsRef.current = completedIds;
+  }, [completedIds]);
 
   const hwTopicSet = useMemo(() => new Set(topicIdsWithHw), [topicIdsWithHw]);
 
@@ -355,16 +390,20 @@ export default function CourseWorkspace({
     : 0;
 
   async function autoCompleteTopic(topicId: string) {
-    if (!profile || completedIds.includes(topicId)) return;
+    if (!profile || completedIdsRef.current.includes(topicId)) return;
+    completedIdsRef.current = [...completedIdsRef.current, topicId];
     setCompletedIds((prev) => (prev.includes(topicId) ? prev : [...prev, topicId]));
     playSound('celebrate');
     setConfettiKey((k) => k + 1);
-    await supabase.from('topic_progress').upsert({
-      student_id: profile.id,
-      topic_id: topicId,
-      completed: true,
-      updated_at: new Date().toISOString(),
-    });
+    await supabase.from('topic_progress').upsert(
+      {
+        student_id: profile.id,
+        topic_id: topicId,
+        completed: true,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'student_id,topic_id' }
+    );
   }
 
   async function toggleComplete(topicId: string) {
@@ -372,26 +411,31 @@ export default function CourseWorkspace({
       alert('Войди в аккаунт, чтобы сохранять прогресс.');
       return;
     }
-    const nextDone = !completedIds.includes(topicId);
+    const nextDone = !completedIdsRef.current.includes(topicId);
     if (nextDone) {
       playSound('celebrate');
       setConfettiKey((k) => k + 1);
+      completedIdsRef.current = [...completedIdsRef.current, topicId];
     } else {
       playSound('click');
+      completedIdsRef.current = completedIdsRef.current.filter((id) => id !== topicId);
     }
     setCompletedIds((prev) =>
       nextDone ? [...prev, topicId] : prev.filter((id) => id !== topicId)
     );
-    await supabase.from('topic_progress').upsert({
-      student_id: profile.id,
-      topic_id: topicId,
-      completed: nextDone,
-      updated_at: new Date().toISOString(),
-    });
+    await supabase.from('topic_progress').upsert(
+      {
+        student_id: profile.id,
+        topic_id: topicId,
+        completed: nextDone,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'student_id,topic_id' }
+    );
   }
 
-  function handlePracticeSolved(totalSolved: number) {
-    if (!activeTopic) return;
+  function handlePracticeSolved(totalSolved: number): boolean {
+    if (!activeTopic) return false;
     const current = starsMap[activeTopic.id];
     const becameDone = !current?.practice_done && totalSolved >= PRACTICE_STAR_TARGET;
     if (becameDone) {
@@ -405,9 +449,19 @@ export default function CourseWorkspace({
       Boolean(current?.practice_done) || totalSolved >= PRACTICE_STAR_TARGET;
     const hasHomework = Boolean(current?.homework_done);
     const topicHasHw = hwTopicSet.has(activeTopic.id);
-    if (hasSlides && hasPractice && (!topicHasHw || hasHomework)) {
-      void autoCompleteTopic(activeTopic.id);
+    const shouldComplete =
+      Boolean(profile) && hasSlides && hasPractice && (!topicHasHw || hasHomework);
+
+    if (shouldComplete && !completedIdsRef.current.includes(activeTopic.id)) {
+      completedIdsRef.current = [...completedIdsRef.current, activeTopic.id];
+      setCompletedIds((prev) =>
+        prev.includes(activeTopic.id) ? prev : [...prev, activeTopic.id]
+      );
+      playSound('celebrate');
+      setConfettiKey((k) => k + 1);
     }
+
+    return shouldComplete || completedIdsRef.current.includes(activeTopic.id);
   }
 
   function handleSlidesCompleted() {

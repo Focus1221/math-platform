@@ -1,0 +1,433 @@
+import { NextResponse } from 'next/server';
+import { createServerSupabase } from '@/lib/supabase/server';
+import { createAdminSupabase } from '@/lib/supabase/admin';
+import { isHomeworkAnswerMatch } from '@/lib/homework/checkAnswer';
+
+const EXAM_GRACE_MS = 120_000; // 2 минуты запаса на автоотправку при плохом интернете
+
+interface ExamAttemptRow {
+  id: string;
+  student_id: string;
+  topic_id: string;
+  started_at: string;
+  ends_at: string;
+  finished_at: string | null;
+}
+
+function getExamDurationMinutes(topicTitle: string): number {
+  return /соч/i.test(topicTitle) ? 40 : 20;
+}
+
+async function resolveLegacyFinishedAttempt(
+  admin: ReturnType<typeof createAdminSupabase>,
+  studentId: string,
+  topicId: string
+): Promise<ExamAttemptRow | null> {
+  const { data: tasks } = await admin
+    .from('homework_tasks')
+    .select('id, type')
+    .eq('topic_id', topicId);
+
+  const taskList = tasks || [];
+  if (taskList.length === 0) return null;
+
+  const taskIds = taskList.map((t) => String(t.id));
+  const { data: subs } = await admin
+    .from('submissions')
+    .select('task_id, status, updated_at')
+    .eq('student_id', studentId)
+    .in('task_id', taskIds);
+
+  const subList = subs || [];
+  if (subList.length === 0) return null;
+
+  const typeById = new Map(taskList.map((t) => [String(t.id), String(t.type)]));
+  const hasAutoChecked = subList.some(
+    (s) => typeById.get(String(s.task_id)) !== 'open' && s.status === 'checked'
+  );
+  const hasGraded = subList.some((s) => s.status === 'graded');
+  const allSubmitted = taskIds.every((id) =>
+    subList.some((s) => String(s.task_id) === id)
+  );
+
+  if (!hasAutoChecked && !hasGraded && !allSubmitted) {
+    return null;
+  }
+
+  const timestamps = subList
+    .map((s) => (s.updated_at ? new Date(String(s.updated_at)).getTime() : 0))
+    .filter((t) => t > 0);
+  const tsIso = new Date(
+    timestamps.length > 0 ? Math.max(...timestamps) : Date.now()
+  ).toISOString();
+
+  const { data: created } = await admin
+    .from('exam_attempts')
+    .upsert(
+      {
+        student_id: studentId,
+        topic_id: topicId,
+        started_at: tsIso,
+        ends_at: tsIso,
+        finished_at: tsIso,
+      },
+      { onConflict: 'student_id,topic_id' }
+    )
+    .select('id, student_id, topic_id, started_at, ends_at, finished_at')
+    .single();
+
+  return (created as ExamAttemptRow | null) || null;
+}
+
+export async function GET(request: Request) {
+  try {
+    const supabase = await createServerSupabase();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) {
+      return NextResponse.json({ error: 'Нужен вход в аккаунт' }, { status: 401 });
+    }
+
+    const { searchParams } = new URL(request.url);
+    const topicId = String(searchParams.get('topicId') || '').trim();
+    if (!topicId) {
+      return NextResponse.json({ error: 'Не указан ID темы' }, { status: 400 });
+    }
+
+    const admin = createAdminSupabase();
+    const [{ data: profile }, { data: topic }, { data: existingAttempt }] =
+      await Promise.all([
+        admin.from('profiles').select('role').eq('id', user.id).maybeSingle(),
+        admin
+          .from('topics')
+          .select('id, title, is_assessment')
+          .eq('id', topicId)
+          .maybeSingle(),
+        admin
+          .from('exam_attempts')
+          .select('id, student_id, topic_id, started_at, ends_at, finished_at')
+          .eq('student_id', user.id)
+          .eq('topic_id', topicId)
+          .maybeSingle(),
+      ]);
+
+    if (!topic || !topic.is_assessment) {
+      return NextResponse.json(
+        { attempt: null, serverNow: Date.now() },
+        { status: 200 }
+      );
+    }
+
+    if (profile?.role === 'teacher') {
+      return NextResponse.json({
+        attempt: null,
+        isTeacher: true,
+        serverNow: Date.now(),
+      });
+    }
+
+    let attempt = (existingAttempt as ExamAttemptRow | null) || null;
+    if (!attempt) {
+      attempt = await resolveLegacyFinishedAttempt(admin, user.id, topicId);
+    }
+
+    return NextResponse.json({
+      attempt,
+      durationMin: getExamDurationMinutes(String(topic.title || '')),
+      serverNow: Date.now(),
+    });
+  } catch (err) {
+    console.error('GET /api/exam/attempt error:', err);
+    return NextResponse.json(
+      { error: 'Не удалось загрузить статус СОР/СОЧ' },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const supabase = await createServerSupabase();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) {
+      return NextResponse.json({ error: 'Нужен вход в аккаунт' }, { status: 401 });
+    }
+
+    const body = await request.json();
+    const topicId = String(body.topicId || '').trim();
+    const action = body.action === 'finish' ? 'finish' : 'start';
+
+    if (!topicId) {
+      return NextResponse.json({ error: 'Не указан ID темы' }, { status: 400 });
+    }
+
+    const admin = createAdminSupabase();
+    const [{ data: profile }, { data: topic }] = await Promise.all([
+      admin.from('profiles').select('role').eq('id', user.id).maybeSingle(),
+      admin
+        .from('topics')
+        .select('id, title, is_assessment')
+        .eq('id', topicId)
+        .maybeSingle(),
+    ]);
+
+    if (!topic) {
+      return NextResponse.json({ error: 'Тема не найдена' }, { status: 404 });
+    }
+
+    if (!topic.is_assessment) {
+      return NextResponse.json(
+        { error: 'Эта тема не является СОР или СОЧ' },
+        { status: 400 }
+      );
+    }
+
+    if (profile?.role === 'teacher') {
+      return NextResponse.json(
+        { error: 'Режим таймера СОР/СОЧ предназначен для учеников' },
+        { status: 400 }
+      );
+    }
+
+    const { data: existingRow } = await admin
+      .from('exam_attempts')
+      .select('id, student_id, topic_id, started_at, ends_at, finished_at')
+      .eq('student_id', user.id)
+      .eq('topic_id', topicId)
+      .maybeSingle();
+
+    // 1. СТАРТ СОР / СОЧ
+    if (action === 'start') {
+      if (existingRow) {
+        return NextResponse.json({
+          attempt: existingRow as ExamAttemptRow,
+          serverNow: Date.now(),
+        });
+      }
+
+      const legacy = await resolveLegacyFinishedAttempt(admin, user.id, topicId);
+      if (legacy) {
+        return NextResponse.json({
+          attempt: legacy,
+          serverNow: Date.now(),
+        });
+      }
+
+      const nowMs = Date.now();
+      const durationMin = getExamDurationMinutes(String(topic.title || ''));
+      const startedAt = new Date(nowMs).toISOString();
+      const endsAt = new Date(nowMs + durationMin * 60_000).toISOString();
+
+      const { data: inserted, error: insErr } = await admin
+        .from('exam_attempts')
+        .insert({
+          student_id: user.id,
+          topic_id: topicId,
+          started_at: startedAt,
+          ends_at: endsAt,
+          finished_at: null,
+        })
+        .select('id, student_id, topic_id, started_at, ends_at, finished_at')
+        .single();
+
+      if (insErr) {
+        // Защита от двойного клика (гонка уникального индекса 23505)
+        if (insErr.code === '23505') {
+          const { data: raced } = await admin
+            .from('exam_attempts')
+            .select('id, student_id, topic_id, started_at, ends_at, finished_at')
+            .eq('student_id', user.id)
+            .eq('topic_id', topicId)
+            .single();
+          return NextResponse.json({
+            attempt: raced as ExamAttemptRow,
+            serverNow: Date.now(),
+          });
+        }
+        return NextResponse.json({ error: insErr.message }, { status: 500 });
+      }
+
+      return NextResponse.json({
+        attempt: inserted as ExamAttemptRow,
+        serverNow: Date.now(),
+      });
+    }
+
+    // 2. ЗАВЕРШЕНИЕ И ПАКЕТНАЯ ПРОВЕРКА СОР / СОЧ
+    const attempt = (existingRow as ExamAttemptRow | null) || null;
+    if (!attempt) {
+      return NextResponse.json(
+        { error: 'Сначала нужно нажать «Начать СОР / СОЧ».' },
+        { status: 403 }
+      );
+    }
+
+    const { data: taskRows } = await admin
+      .from('homework_tasks')
+      .select('id, type, points')
+      .eq('topic_id', topicId)
+      .order('order_index', { ascending: true });
+
+    const tasks = taskRows || [];
+    const taskIds = tasks.map((t) => String(t.id));
+
+    if (attempt.finished_at) {
+      const { data: existingSubs } = taskIds.length
+        ? await admin
+            .from('submissions')
+            .select('*')
+            .eq('student_id', user.id)
+            .in('task_id', taskIds)
+        : { data: [] };
+
+      return NextResponse.json({
+        attempt,
+        submissions: existingSubs || [],
+        serverNow: Date.now(),
+        alreadyFinished: true,
+      });
+    }
+
+    const nowMs = Date.now();
+    const endsAtMs = new Date(attempt.ends_at).getTime();
+    const expiredBeyondGrace = nowMs > endsAtMs + EXAM_GRACE_MS;
+
+    const rawAnswers: Record<string, string> =
+      body.answers && typeof body.answers === 'object' ? body.answers : {};
+
+    if (!expiredBeyondGrace && taskIds.length > 0) {
+      const [{ data: existingSubs }, { data: keyRows }] = await Promise.all([
+        admin
+          .from('submissions')
+          .select('task_id, status, photo_path, answer_text')
+          .eq('student_id', user.id)
+          .in('task_id', taskIds),
+        admin
+          .from('homework_answer_keys')
+          .select('task_id, correct_answer')
+          .in('task_id', taskIds),
+      ]);
+
+      const subByTask = new Map(
+        (existingSubs || []).map((s) => [String(s.task_id), s])
+      );
+      const keyByTask = new Map(
+        (keyRows || []).map((k) => [String(k.task_id), String(k.correct_answer)])
+      );
+
+      const nowIso = new Date(nowMs).toISOString();
+      const upsertRows: {
+        task_id: string;
+        student_id: string;
+        answer_text: string;
+        photo_path?: string | null;
+        is_correct: boolean | null;
+        score: number;
+        status: 'checked' | 'pending_review';
+        updated_at: string;
+      }[] = [];
+
+      for (const task of tasks) {
+        const tid = String(task.id);
+        const existing = subByTask.get(tid);
+
+        if (existing?.status === 'graded') continue;
+
+        const answerText = String(rawAnswers[tid] ?? '').trim();
+
+        if (task.type === 'open') {
+          const existingPhoto = existing?.photo_path
+            ? String(existing.photo_path)
+            : null;
+          if (!answerText && !existingPhoto) continue;
+
+          upsertRows.push({
+            task_id: tid,
+            student_id: user.id,
+            answer_text: answerText,
+            photo_path: existingPhoto,
+            is_correct: null,
+            score: 0,
+            status: 'pending_review',
+            updated_at: nowIso,
+          });
+          continue;
+        }
+
+        if (existing?.status === 'checked') continue;
+
+        const correctKey = keyByTask.get(tid);
+        const isCorrect =
+          correctKey !== undefined
+            ? isHomeworkAnswerMatch(answerText, correctKey, task.type === 'input')
+            : false;
+        const points = Math.max(0, Number(task.points || 0));
+
+        upsertRows.push({
+          task_id: tid,
+          student_id: user.id,
+          answer_text: answerText,
+          is_correct: isCorrect,
+          score: isCorrect ? points : 0,
+          status: 'checked',
+          updated_at: nowIso,
+        });
+      }
+
+      if (upsertRows.length > 0) {
+        const { error: upsertErr } = await admin
+          .from('submissions')
+          .upsert(upsertRows, { onConflict: 'task_id,student_id' });
+
+        if (upsertErr) {
+          return NextResponse.json({ error: upsertErr.message }, { status: 500 });
+        }
+      }
+    }
+
+    const finishedIso = expiredBeyondGrace
+      ? attempt.ends_at
+      : new Date(nowMs).toISOString();
+
+    const { data: closedAttempt, error: closeErr } = await admin
+      .from('exam_attempts')
+      .update({ finished_at: finishedIso })
+      .eq('id', attempt.id)
+      .is('finished_at', null)
+      .select('id, student_id, topic_id, started_at, ends_at, finished_at')
+      .maybeSingle();
+
+    if (closeErr) {
+      return NextResponse.json({ error: closeErr.message }, { status: 500 });
+    }
+
+    const { data: finalSubs } = taskIds.length
+      ? await admin
+          .from('submissions')
+          .select('*')
+          .eq('student_id', user.id)
+          .in('task_id', taskIds)
+      : { data: [] };
+
+    return NextResponse.json({
+      attempt: (closedAttempt as ExamAttemptRow | null) || {
+        ...attempt,
+        finished_at: finishedIso,
+      },
+      submissions: finalSubs || [],
+      serverNow: Date.now(),
+      expiredBeyondGrace,
+    });
+  } catch (err) {
+    console.error('POST /api/exam/attempt error:', err);
+    return NextResponse.json(
+      { error: 'Ошибка обработки попытки СОР/СОЧ' },
+      { status: 500 }
+    );
+  }
+}

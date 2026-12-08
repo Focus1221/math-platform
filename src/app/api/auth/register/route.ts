@@ -20,6 +20,8 @@ export async function POST(request: Request) {
 
     const admin = createAdminSupabase();
     let classroomId: string | null = null;
+    let className = '';
+    let gradeNumber: number | null = null;
 
     if (role === 'teacher') {
       const secret = process.env.TEACHER_INVITE_CODE;
@@ -38,7 +40,7 @@ export async function POST(request: Request) {
     } else if (classCode) {
       const { data: cls } = await admin
         .from('classrooms')
-        .select('id')
+        .select('id, name, grade_number')
         .eq('join_code', classCode)
         .maybeSingle();
 
@@ -49,6 +51,8 @@ export async function POST(request: Request) {
         );
       }
       classroomId = cls.id;
+      className = cls.name;
+      gradeNumber = cls.grade_number;
     }
 
     const { data, error } = await admin.auth.admin.createUser({
@@ -70,9 +74,12 @@ export async function POST(request: Request) {
       full_name: fullName,
       role,
       classroom_id: classroomId,
+      class_name: className,
+      grade_number: gradeNumber,
     });
 
     if (profErr) {
+      await admin.auth.admin.deleteUser(data.user.id);
       return NextResponse.json({ error: profErr.message }, { status: 500 });
     }
 

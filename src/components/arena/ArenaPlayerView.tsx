@@ -89,7 +89,7 @@ export default function ArenaPlayerView({
 
   const channelRef = useRef<RealtimeChannel | null>(null);
   const deckRef = useRef<ArenaDeckState>(createArenaDeckState());
-  const cardShownAtRef = useRef<number>(Date.now());
+  const cardShownAtRef = useRef<number>(0);
   const nextTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastRoundKeyRef = useRef<string>('');
   const finishedCelebratedRef = useRef<boolean>(false);
@@ -114,11 +114,8 @@ export default function ArenaPlayerView({
 
   // Живой отсчёт секунд заморозки после промаха
   useEffect(() => {
-    if (freezeUntil <= Date.now()) {
-      setFreezeLeftSec(0);
-      return;
-    }
-    const tick = () => {
+    if (freezeUntil <= 0) return;
+    const id = setInterval(() => {
       const leftMs = freezeUntil - Date.now();
       if (leftMs <= 0) {
         setFreezeLeftSec(0);
@@ -126,9 +123,7 @@ export default function ArenaPlayerView({
       } else {
         setFreezeLeftSec(Math.ceil(leftMs / 1000));
       }
-    };
-    tick();
-    const id = setInterval(tick, 200);
+    }, 200);
     return () => clearInterval(id);
   }, [freezeUntil]);
 
@@ -220,6 +215,40 @@ export default function ArenaPlayerView({
             } satisfies PlayerJoinPayload,
           });
         }
+
+        if (nextRoom.phase === 'playing') {
+          finishedCelebratedRef.current = false;
+          if (nextRoom.endsAt) {
+            setRemainingSec(
+              Math.max(0, Math.ceil((nextRoom.endsAt - Date.now()) / 1000))
+            );
+          }
+          const idsKey = (nextRoom.generatorIds || [nextRoom.generatorId]).join(',');
+          const roundKey = `${nextRoom.endsAt || 0}:${idsKey}:${nextRoom.difficultyMode || nextRoom.difficulty}:${nextRoom.formatMode || 'mix'}`;
+          if (lastRoundKeyRef.current !== roundKey) {
+            lastRoundKeyRef.current = roundKey;
+            deckRef.current = createArenaDeckState();
+            setStreak(0);
+            setBestStreak(0);
+            setMissStreak(0);
+            setLocalSolved(0);
+            setLocalWrong(0);
+            setLocalDamage(0);
+            setLocalScore(0);
+            dealNextCard(nextRoom, 0);
+          }
+        } else if (nextRoom.phase === 'finished') {
+          clearNextTimer();
+          setFreezeUntil(0);
+          setFreezeLeftSec(0);
+          if (!finishedCelebratedRef.current) {
+            finishedCelebratedRef.current = true;
+            if (nextRoom.mode === 'battle' || nextRoom.victory) {
+              playSound('celebrate');
+              setConfettiKey((k) => k + 1);
+            }
+          }
+        }
       })
       .subscribe((status) => {
         if (cancelled) return;
@@ -258,51 +287,51 @@ export default function ArenaPlayerView({
       channelRef.current = null;
       void supabase.removeChannel(channel);
     };
-  }, [roomCode, playerId, playerName, playerAvatar, reconnectTick, supabase]);
+  }, [
+    roomCode,
+    playerId,
+    playerName,
+    playerAvatar,
+    reconnectTick,
+    supabase,
+    dealNextCard,
+    clearNextTimer,
+  ]);
 
+  // Авто-переподключение и синхронизация после разблокировки телефона / восстановления сети
   useEffect(() => {
-    if (!room) return;
-
-    if (room.phase === 'playing') {
-      finishedCelebratedRef.current = false;
-      const idsKey = (room.generatorIds || [room.generatorId]).join(',');
-      const roundKey = `${room.endsAt || 0}:${idsKey}:${room.difficultyMode || room.difficulty}:${room.formatMode || 'mix'}`;
-      if (lastRoundKeyRef.current !== roundKey) {
-        lastRoundKeyRef.current = roundKey;
-        deckRef.current = createArenaDeckState();
-        setStreak(0);
-        setBestStreak(0);
-        setMissStreak(0);
-        setLocalSolved(0);
-        setLocalWrong(0);
-        setLocalDamage(0);
-        setLocalScore(0);
-        dealNextCard(room, 0);
+    const handleResume = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (!connected || !channelRef.current) {
+        setReconnectTick((t) => t + 1);
+        return;
       }
-    } else if (room.phase === 'finished') {
-      clearNextTimer();
-      setFreezeUntil(0);
-      if (!finishedCelebratedRef.current) {
-        finishedCelebratedRef.current = true;
-        if (room.mode === 'battle' || room.victory) {
-          playSound('celebrate');
-          setConfettiKey((k) => k + 1);
-        }
-      }
-    }
-  }, [room, dealNextCard, clearNextTimer]);
-
-  useEffect(() => {
-    if (!room || room.phase !== 'playing' || !room.endsAt) return;
-    const endsAt = room.endsAt;
-
-    const tick = () => {
-      setRemainingSec(Math.max(0, Math.ceil((endsAt - Date.now()) / 1000)));
+      void channelRef.current.send({
+        type: 'broadcast',
+        event: 'request_state',
+        payload: {},
+      });
     };
-    tick();
-    const id = setInterval(tick, 500);
+
+    window.addEventListener('online', handleResume);
+    document.addEventListener('visibilitychange', handleResume);
+    return () => {
+      window.removeEventListener('online', handleResume);
+      document.removeEventListener('visibilitychange', handleResume);
+    };
+  }, [connected]);
+
+  const roomPhase = room?.phase;
+  const roomEndsAt = room?.endsAt ?? null;
+
+  useEffect(() => {
+    if (roomPhase !== 'playing' || !roomEndsAt) return;
+
+    const id = setInterval(() => {
+      setRemainingSec(Math.max(0, Math.ceil((roomEndsAt - Date.now()) / 1000)));
+    }, 500);
     return () => clearInterval(id);
-  }, [room?.phase, room?.endsAt]);
+  }, [roomPhase, roomEndsAt]);
 
   function handleRetryConnect() {
     playSound('click');
@@ -327,124 +356,141 @@ export default function ArenaPlayerView({
     });
   }
 
-  function handleAnswerOutcome(ok: boolean) {
-    if (!room || room.phase !== 'playing' || !card || lockingHit) return;
+  const handleAnswerOutcome = useCallback(
+    (ok: boolean) => {
+      if (!room || room.phase !== 'playing' || !card || lockingHit) return;
 
-    if (ok) {
-      const nextStreak = streak + 1;
-      const reward = calcHitReward(nextStreak, {
-        difficulty: card.difficulty,
-        isSuper: card.isSuper,
-        cardFormat: card.format,
-      });
+      if (ok) {
+        const nextStreak = streak + 1;
+        const reward = calcHitReward(nextStreak, {
+          difficulty: card.difficulty,
+          isSuper: card.isSuper,
+          cardFormat: card.format,
+        });
 
-      setLockingHit(true);
-      setStreak(nextStreak);
-      setMissStreak(0);
-      setBestStreak((b) => Math.max(b, nextStreak));
-      setLocalSolved((s) => s + 1);
-      setLocalDamage((d) => d + reward.damage);
-      setLocalScore((sc) => sc + reward.points);
+        setLockingHit(true);
+        setStreak(nextStreak);
+        setMissStreak(0);
+        setBestStreak((b) => Math.max(b, nextStreak));
+        setLocalSolved((s) => s + 1);
+        setLocalDamage((d) => d + reward.damage);
+        setLocalScore((sc) => sc + reward.points);
 
-      playSound(reward.isSuper || reward.isCrit ? 'celebrate' : 'success');
+        playSound(reward.isSuper || reward.isCrit ? 'celebrate' : 'success');
 
-      if (channelRef.current) {
-        const hitPayload: PlayerHitPayload = {
-          id: playerId,
-          name: playerName,
-          avatar: playerAvatar,
-          damage: reward.damage,
-          points: reward.points,
-          streak: nextStreak,
+        if (channelRef.current) {
+          const hitPayload: PlayerHitPayload = {
+            id: playerId,
+            name: playerName,
+            avatar: playerAvatar,
+            damage: reward.damage,
+            points: reward.points,
+            streak: nextStreak,
+            isSuper: reward.isSuper,
+            formatLabel: card.formatBadge,
+          };
+          void channelRef.current.send({
+            type: 'broadcast',
+            event: 'player_hit',
+            payload: hitPayload,
+          });
+        }
+
+        setFeedback({
+          ok: true,
+          isCrit: reward.isCrit,
           isSuper: reward.isSuper,
-          formatLabel: card.formatBadge,
-        };
-        void channelRef.current.send({
-          type: 'broadcast',
-          event: 'player_hit',
-          payload: hitPayload,
+          text:
+            room.mode === 'boss'
+              ? reward.isSuper
+                ? `💥 СУПЕРУДАР! −${reward.damage} HP боссу!`
+                : reward.isCrit
+                  ? `🔥 КРИТ ×${nextStreak}! −${reward.damage} HP`
+                  : `⚔️ Попадание! −${reward.damage} HP`
+              : reward.isSuper
+                ? `💥 СУПЕРУДАР! +${reward.points} очк.`
+                : reward.isCrit
+                  ? `🔥 Серия ×${nextStreak}! +${reward.points} очк.`
+                  : `✓ Верно! +${reward.points} очк.`,
         });
-      }
 
-      setFeedback({
-        ok: true,
-        isCrit: reward.isCrit,
-        isSuper: reward.isSuper,
-        text:
+        clearNextTimer();
+        nextTimerRef.current = setTimeout(() => {
+          const latestRoom = roomRef.current || room;
+          if (latestRoom.phase === 'playing') {
+            dealNextCard(latestRoom, nextStreak);
+          }
+        }, 650);
+      } else {
+        // Строго 1 попытка + штраф + заморозка кнопок против тыканья наугад
+        const now = Date.now();
+        const elapsedMs =
+          cardShownAtRef.current > 0 ? now - cardShownAtRef.current : 2000;
+        const nextMissStreak = missStreak + 1;
+        const penalty = calcMissPenalty({
+          cardFormat: card.format,
+          consecutiveMisses: nextMissStreak,
+          elapsedMs,
+        });
+
+        playSound('error');
+        setLockingHit(true);
+        setStreak(0);
+        setMissStreak(nextMissStreak);
+        setLocalWrong((w) => w + 1);
+        setLocalScore((sc) => Math.max(0, sc - penalty.penaltyPoints));
+        setShowHint(true);
+        setFreezeUntil(now + penalty.freezeMs);
+        setFreezeLeftSec(Math.ceil(penalty.freezeMs / 1000));
+
+        if (channelRef.current) {
+          const missPayload: PlayerMissPayload = {
+            id: playerId,
+            name: playerName,
+            avatar: playerAvatar,
+            penaltyPoints: penalty.penaltyPoints,
+            bossHeal: penalty.bossHeal,
+          };
+          void channelRef.current.send({
+            type: 'broadcast',
+            event: 'player_miss',
+            payload: missPayload,
+          });
+        }
+
+        const penaltyNote =
           room.mode === 'boss'
-            ? reward.isSuper
-              ? `💥 СУПЕРУДАР! −${reward.damage} HP боссу!`
-              : reward.isCrit
-                ? `🔥 КРИТ ×${nextStreak}! −${reward.damage} HP`
-                : `⚔️ Попадание! −${reward.damage} HP`
-            : reward.isSuper
-              ? `💥 СУПЕРУДАР! +${reward.points} очк.`
-              : reward.isCrit
-                ? `🔥 Серия ×${nextStreak}! +${reward.points} очк.`
-                : `✓ Верно! +${reward.points} очк.`,
-      });
+            ? `Босс отбил атаку (+${penalty.bossHeal} HP)`
+            : `−${penalty.penaltyPoints} очк.`;
+        const fastNote = penalty.tooFast ? ' Не жми наугад!' : '';
 
-      clearNextTimer();
-      nextTimerRef.current = setTimeout(() => {
-        const latestRoom = roomRef.current || room;
-        if (latestRoom.phase === 'playing') {
-          dealNextCard(latestRoom, nextStreak);
-        }
-      }, 650);
-    } else {
-      // Строго 1 попытка + штраф + заморозка кнопок против тыканья наугад
-      const elapsedMs = Date.now() - cardShownAtRef.current;
-      const nextMissStreak = missStreak + 1;
-      const penalty = calcMissPenalty({
-        cardFormat: card.format,
-        consecutiveMisses: nextMissStreak,
-        elapsedMs,
-      });
-
-      playSound('error');
-      setLockingHit(true);
-      setStreak(0);
-      setMissStreak(nextMissStreak);
-      setLocalWrong((w) => w + 1);
-      setLocalScore((sc) => Math.max(0, sc - penalty.penaltyPoints));
-      setShowHint(true);
-      setFreezeUntil(Date.now() + penalty.freezeMs);
-
-      if (channelRef.current) {
-        const missPayload: PlayerMissPayload = {
-          id: playerId,
-          name: playerName,
-          avatar: playerAvatar,
-          penaltyPoints: penalty.penaltyPoints,
-          bossHeal: penalty.bossHeal,
-        };
-        void channelRef.current.send({
-          type: 'broadcast',
-          event: 'player_miss',
-          payload: missPayload,
+        setFeedback({
+          ok: false,
+          text: `❌ Мимо! ${penaltyNote}.${fastNote} Верный ответ: ${card.correctDisplay}`,
         });
+
+        clearNextTimer();
+        nextTimerRef.current = setTimeout(() => {
+          const latestRoom = roomRef.current || room;
+          if (latestRoom.phase === 'playing') {
+            dealNextCard(latestRoom, 0);
+          }
+        }, penalty.freezeMs);
       }
-
-      const penaltyNote =
-        room.mode === 'boss'
-          ? `Босс отбил атаку (+${penalty.bossHeal} HP)`
-          : `−${penalty.penaltyPoints} очк.`;
-      const fastNote = penalty.tooFast ? ' Не жми наугад!' : '';
-
-      setFeedback({
-        ok: false,
-        text: `❌ Мимо! ${penaltyNote}.${fastNote} Верный ответ: ${card.correctDisplay}`,
-      });
-
-      clearNextTimer();
-      nextTimerRef.current = setTimeout(() => {
-        const latestRoom = roomRef.current || room;
-        if (latestRoom.phase === 'playing') {
-          dealNextCard(latestRoom, 0);
-        }
-      }, penalty.freezeMs);
-    }
-  }
+    },
+    [
+      room,
+      card,
+      lockingHit,
+      streak,
+      missStreak,
+      playerId,
+      playerName,
+      playerAvatar,
+      clearNextTimer,
+      dealNextCard,
+    ]
+  );
 
   function handleChoiceTap(opt: ArenaChoiceOption) {
     if (lockingHit) return;
@@ -564,6 +610,18 @@ export default function ArenaPlayerView({
             Осторожно: на каждую задачу даётся <strong>1 попытка</strong> — промах замораживает атаку и даёт штраф!
           </p>
 
+          {!connected && (
+            <div>
+              <button
+                type="button"
+                onClick={handleRetryConnect}
+                className="px-4 py-2 rounded-xl bg-rose-50 border border-rose-300 text-rose-700 text-xs font-extrabold animate-pulse"
+              >
+                🔴 Связь пропала — переподключиться
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={onLeave}
@@ -595,6 +653,15 @@ export default function ArenaPlayerView({
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-lg leading-none">{playerAvatar}</span>
               <span className="truncate text-slate-900">{playerName}</span>
+              {!connected && (
+                <button
+                  type="button"
+                  onClick={handleRetryConnect}
+                  className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] shrink-0 animate-pulse"
+                >
+                  🔴 Связь ↻
+                </button>
+              )}
               {streak >= 2 && (
                 <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] shrink-0">
                   🔥 ×{streak}

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createServerSupabase } from '@/lib/supabase/server';
 import { createAdminSupabase } from '@/lib/supabase/admin';
+import { callGemini, extractJsonValues } from '@/lib/ai/gemini';
 import type { LessonSlide, SlideType, SlideVisual } from '@/types/db';
 
 export const maxDuration = 60;
@@ -14,112 +15,94 @@ const VALID_TYPES: SlideType[] = [
   'summary',
 ];
 
-const MODELS = [
-  'gemini-4-hydrogen',
-  'gemini-3.8-flash',
-  'gemini-3.6-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
-];
-
-interface GeminiPart {
-  text?: string;
-  thought?: boolean;
-}
-
-function extractAnswerText(data: {
-  candidates?: { content?: { parts?: GeminiPart[] } }[];
-}): string {
-  const parts = data?.candidates?.[0]?.content?.parts || [];
-  const finalParts = parts.filter(
-    (p) => !p.thought && typeof p.text === 'string' && p.text.trim().length > 0
-  );
-  if (finalParts.length > 0) {
-    return finalParts.map((p) => p.text).join('\n');
-  }
-  return parts[parts.length - 1]?.text || '';
-}
-
-function tryParseJson(chunk: string): unknown | null {
-  try {
-    return JSON.parse(chunk);
-  } catch {
-    try {
-      const repaired = chunk.replace(/\\(?!["\\/bfnrtu])/g, '\\\\');
-      return JSON.parse(repaired);
-    } catch {
-      return null;
-    }
-  }
-}
-
-function extractJsonValues(rawText: string): unknown[] {
-  const cleaned = rawText
-    .replace(/```json/gi, '')
-    .replace(/```/g, '')
-    .trim();
-
-  const direct = tryParseJson(cleaned);
-  if (direct !== null) return [direct];
-
-  const values: unknown[] = [];
-  let i = 0;
-
-  while (i < cleaned.length) {
-    const ch = cleaned[i];
-    if (ch !== '{' && ch !== '[') {
-      i++;
-      continue;
-    }
-
-    const openChar = ch;
-    const closeChar = ch === '{' ? '}' : ']';
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-    let end = -1;
-
-    for (let j = i; j < cleaned.length; j++) {
-      const c = cleaned[j];
-      if (inString) {
-        if (escaped) {
-          escaped = false;
-        } else if (c === '\\') {
-          escaped = true;
-        } else if (c === '"') {
-          inString = false;
-        }
-        continue;
-      }
-
-      if (c === '"') {
-        inString = true;
-      } else if (c === openChar) {
-        depth++;
-      } else if (c === closeChar) {
-        depth--;
-        if (depth === 0) {
-          end = j;
-          break;
-        }
-      }
-    }
-
-    if (end !== -1) {
-      const slice = cleaned.slice(i, end + 1);
-      const parsed = tryParseJson(slice);
-      if (parsed !== null) {
-        values.push(parsed);
-        i = end + 1;
-        continue;
-      }
-    }
-
-    i++;
-  }
-
-  return values;
-}
+const SLIDES_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    slides: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          type: {
+            type: 'STRING',
+            enum: ['intro', 'concept', 'example', 'trap', 'quiz', 'summary'],
+          },
+          title: { type: 'STRING' },
+          body_md: { type: 'STRING' },
+          visual: {
+            type: 'OBJECT',
+            nullable: true,
+            properties: {
+              kind: {
+                type: 'STRING',
+                enum: [
+                  'formula_hero',
+                  'fraction_bar',
+                  'number_line',
+                  'percent_grid',
+                  'angle',
+                  'venn',
+                  'compare',
+                ],
+              },
+              formula: { type: 'STRING' },
+              caption: { type: 'STRING' },
+              numerator: { type: 'INTEGER' },
+              denominator: { type: 'INTEGER' },
+              compareNumerator: { type: 'INTEGER' },
+              compareDenominator: { type: 'INTEGER' },
+              label: { type: 'STRING' },
+              min: { type: 'NUMBER' },
+              max: { type: 'NUMBER' },
+              points: {
+                type: 'ARRAY',
+                items: {
+                  type: 'OBJECT',
+                  properties: {
+                    value: { type: 'NUMBER' },
+                    label: { type: 'STRING' },
+                    highlight: { type: 'BOOLEAN' },
+                  },
+                  required: ['value', 'label'],
+                },
+              },
+              jump: {
+                type: 'OBJECT',
+                properties: {
+                  from: { type: 'NUMBER' },
+                  to: { type: 'NUMBER' },
+                  label: { type: 'STRING' },
+                },
+                required: ['from', 'to'],
+              },
+              percent: { type: 'INTEGER' },
+              degrees: { type: 'INTEGER' },
+              leftLabel: { type: 'STRING' },
+              rightLabel: { type: 'STRING' },
+              leftItems: { type: 'ARRAY', items: { type: 'STRING' } },
+              rightItems: { type: 'ARRAY', items: { type: 'STRING' } },
+              bothItems: { type: 'ARRAY', items: { type: 'STRING' } },
+              leftTitle: { type: 'STRING' },
+              leftText: { type: 'STRING' },
+              rightTitle: { type: 'STRING' },
+              rightText: { type: 'STRING' },
+            },
+            required: ['kind'],
+          },
+          steps: { type: 'ARRAY', items: { type: 'STRING' } },
+          wrong_md: { type: 'STRING' },
+          right_md: { type: 'STRING' },
+          quiz_options: { type: 'ARRAY', items: { type: 'STRING' } },
+          quiz_correct_index: { type: 'INTEGER' },
+          quiz_explanation: { type: 'STRING' },
+          takeaways: { type: 'ARRAY', items: { type: 'STRING' } },
+        },
+        required: ['type', 'title', 'body_md'],
+      },
+    },
+  },
+  required: ['slides'],
+};
 
 function collectRawSlides(values: unknown[]): unknown[] {
   const list: unknown[] = [];
@@ -318,16 +301,6 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Доступ только для учителя' }, { status: 403 });
     }
 
-    const apiKey = (process.env.GEMINI_API_KEY || '')
-      .trim()
-      .replace(/^["']|["']$/g, '');
-    if (!apiKey) {
-      return NextResponse.json(
-        { error: 'Не задан ключ GEMINI_API_KEY в переменных окружения.' },
-        { status: 500 }
-      );
-    }
-
     const body = await request.json();
     const topicId = String(body.topicId || '').trim();
     const extraWish = String(body.extraWish || '').trim();
@@ -360,7 +333,7 @@ export async function POST(request: Request) {
 Текущий конспект (если есть): "${(topic.theory_md || '').slice(0, 1200)}"
 Пожелание учителя: "${extraWish || 'Сделай максимально наглядно, интересно и живо, без канцеляризма.'}"
 
-Требования к структуре массива "slides" (строго JSON):
+Требования к структуре массива "slides":
 1. Слайд 1 (type: "intro"): яркий жизненный заход (жизненная ситуация из Казахстана — тенге, школа, спорт, пицца, поездки), почему тема полезна.
 2. Слайд 2 (type: "concept"): главное правило простым языком + обязательно добавь наглядный блок "visual".
 3. Слайд 3 (type: "example"): подробный пошаговый разбор красивого примера — заполни массив "steps" (3–4 понятных шага) и при возможности "visual".
@@ -369,85 +342,33 @@ export async function POST(request: Request) {
 6. Слайд 6 (type: "quiz"): вторая мини-проверка чуть интереснее (практическая или с маленькой хитростью).
 7. Слайд 7 (type: "summary"): шпаргалка-итог — заполни массив "takeaways" (3–4 коротких правила, которые легко запомнить).
 
-Формулы пиши в LaTeX внутри одинарных долларов, например: $\\\\frac{3}{4}$, $25\\\\%$, $a + b = b + a$ (в JSON обязательно экранируй обратный слэш как \\\\).
-Доступные виды поля "visual" (выбирай самый подходящий к теме, не выдумывай новые виды):
-- { "kind": "formula_hero", "formula": "$...$", "caption": "короткое пояснение" }
-- { "kind": "fraction_bar", "numerator": 3, "denominator": 4, "label": "...", "compareNumerator": 2, "compareDenominator": 4 }
-- { "kind": "number_line", "min": 0, "max": 10, "points": [{"value": 3, "label": "A(3)", "highlight": true}], "jump": {"from": 3, "to": 7, "label": "+4"} }
-- { "kind": "percent_grid", "percent": 35, "label": "35% = 0,35" }
-- { "kind": "angle", "degrees": 60, "label": "Острый угол" }
-- { "kind": "venn", "leftLabel": "Чётные", "rightLabel": "Кратны 3", "leftItems": ["2","4"], "bothItems": ["6","12"], "rightItems": ["3","9"] }
-- { "kind": "compare", "leftTitle": "...", "leftText": "...", "rightTitle": "...", "rightText": "..." }
+Формулы пиши в LaTeX внутри одинарных долларов, например: $\\frac{3}{4}$, $25\\%$, $a + b = b + a$.
+Доступные виды поля "visual" (заполняй только поля выбранного kind, либо null если схема не нужна):
+- formula_hero: formula, caption
+- fraction_bar: numerator, denominator, label, (опционально compareNumerator, compareDenominator)
+- number_line: min, max, points ([{ value, label, highlight }]), (опционально jump: { from, to, label })
+- percent_grid: percent (0..100), label
+- angle: degrees (5..355), label
+- venn: leftLabel, rightLabel, leftItems, bothItems, rightItems
+- compare: leftTitle, leftText, rightTitle, rightText`;
 
-Верни СТРОГО валидный JSON-объект вида { "slides": [ ... ] } без лишнего текста вокруг.`;
+    const result = await callGemini({
+      parts: [{ text: prompt }],
+      temperature: 0.7,
+      maxOutputTokens: 8192,
+      responseMimeType: 'application/json',
+      responseSchema: SLIDES_SCHEMA,
+      logLabel: 'Gemini slides',
+    });
 
-    let geminiData: {
-      candidates?: { content?: { parts?: GeminiPart[] } }[];
-    } | null = null;
-    let lastStatus = 502;
-    let lastReason = 'Нет ответа от Gemini';
-    const attempts: string[] = [];
-
-    for (const model of MODELS) {
-      const endpoint =
-        'https://generativelanguage.googleapis.com/v1beta/models/' +
-        encodeURIComponent(model) +
-        ':generateContent';
-
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.7,
-            maxOutputTokens: 8192,
-            responseMimeType: 'application/json',
-          },
-        }),
-      });
-
-      if (res.ok) {
-        geminiData = await res.json();
-        break;
-      }
-
-      lastStatus = res.status;
-      const errText = await res.text();
-      console.error(`Gemini slides error (${model}, ${res.status}):`, errText);
-
-      try {
-        const errJson = JSON.parse(errText);
-        lastReason = errJson?.error?.message || errText.slice(0, 200);
-      } catch {
-        lastReason = errText.slice(0, 200);
-      }
-
-      attempts.push(`${model}:${res.status}`);
-
-      if (res.status === 400 && lastReason.toLowerCase().includes('api key')) {
-        break;
-      }
-
-      if (res.status === 503 || res.status === 429) {
-        await new Promise((r) => setTimeout(r, 400));
-      }
-    }
-
-    if (!geminiData) {
+    if (!result.ok) {
       return NextResponse.json(
-        {
-          error: `Ошибка Gemini (${lastStatus}) [${attempts.join(', ')}]: ${lastReason}`,
-        },
-        { status: 502 }
+        { error: result.error },
+        { status: result.httpStatus }
       );
     }
 
-    const rawText = extractAnswerText(geminiData);
-    const jsonValues = extractJsonValues(rawText);
+    const jsonValues = extractJsonValues(result.text);
     const slides = sanitizeSlides(collectRawSlides(jsonValues));
 
     if (slides.length === 0) {

@@ -1,25 +1,8 @@
 import { NextResponse } from 'next/server';
-import { createServerSupabase } from '@/lib/supabase/server';
-import { createAdminSupabase } from '@/lib/supabase/admin';
-
-async function requireTeacher() {
-  const supabase = await createServerSupabase();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) return null;
-
-  const admin = createAdminSupabase();
-  const { data: profile } = await admin
-    .from('profiles')
-    .select('id, role')
-    .eq('id', user.id)
-    .single();
-
-  if (profile?.role !== 'teacher') return null;
-  return { userId: user.id, admin };
-}
+import {
+  assertTeacherOwnsClassroom,
+  requireTeacher,
+} from '@/lib/auth/teacherAccess';
 
 export async function POST(request: Request) {
   try {
@@ -29,8 +12,8 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json();
-    const classroomId = String(body.classroomId || '');
-    const topicId = String(body.topicId || '');
+    const classroomId = String(body.classroomId || '').trim();
+    const topicId = String(body.topicId || '').trim();
     const lessonDate = String(body.lessonDate || '').trim();
     const hwDueDate = body.hwDueDate ? String(body.hwDueDate).trim() : null;
     const note = String(body.note || '').trim();
@@ -46,6 +29,14 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: 'Некорректная дата сдачи ДЗ.' },
         { status: 400 }
+      );
+    }
+
+    const owned = await assertTeacherOwnsClassroom(ctx.admin, ctx.userId, classroomId);
+    if (!owned) {
+      return NextResponse.json(
+        { error: 'Класс не найден или принадлежит другому учителю.' },
+        { status: 403 }
       );
     }
 
@@ -88,12 +79,40 @@ export async function DELETE(request: Request) {
     const topicId = searchParams.get('topicId');
 
     if (id) {
+      const { data: row } = await ctx.admin
+        .from('class_schedule')
+        .select('id, classroom_id')
+        .eq('id', id)
+        .maybeSingle();
+
+      if (!row) {
+        return NextResponse.json({ error: 'Запись расписания не найдена' }, { status: 404 });
+      }
+
+      const owned = await assertTeacherOwnsClassroom(
+        ctx.admin,
+        ctx.userId,
+        String(row.classroom_id)
+      );
+      if (!owned) {
+        return NextResponse.json({ error: 'Нет доступа к этому классу' }, { status: 403 });
+      }
+
       const { error } = await ctx.admin.from('class_schedule').delete().eq('id', id);
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
       return NextResponse.json({ ok: true });
     }
 
     if (classroomId && topicId) {
+      const owned = await assertTeacherOwnsClassroom(
+        ctx.admin,
+        ctx.userId,
+        classroomId
+      );
+      if (!owned) {
+        return NextResponse.json({ error: 'Нет доступа к этому классу' }, { status: 403 });
+      }
+
       const { error } = await ctx.admin
         .from('class_schedule')
         .delete()

@@ -98,6 +98,8 @@ export interface PackItemContext {
   few: string;
   many: string;
   containerOne: string;
+  containerGenSg: string;
+  containerIncomplete: string;
   containerFew: string;
   containerMany: string;
   containerPrep: string;
@@ -110,6 +112,8 @@ const PACK_ITEMS: readonly PackItemContext[] = [
     few: 'саженца',
     many: 'саженцев',
     containerOne: 'ряд',
+    containerGenSg: 'ряда',
+    containerIncomplete: 'неполного ряда',
     containerFew: 'ряда',
     containerMany: 'рядов',
     containerPrep: 'по ровным рядам',
@@ -120,6 +124,8 @@ const PACK_ITEMS: readonly PackItemContext[] = [
     few: 'конфеты',
     many: 'конфет',
     containerOne: 'подарок',
+    containerGenSg: 'подарка',
+    containerIncomplete: 'неполного подарка',
     containerFew: 'подарка',
     containerMany: 'подарков',
     containerPrep: 'в одинаковые подарки',
@@ -130,6 +136,8 @@ const PACK_ITEMS: readonly PackItemContext[] = [
     few: 'тетради',
     many: 'тетрадей',
     containerOne: 'стопка',
+    containerGenSg: 'стопки',
+    containerIncomplete: 'неполной стопки',
     containerFew: 'стопки',
     containerMany: 'стопок',
     containerPrep: 'по одинаковым стопкам',
@@ -140,6 +148,8 @@ const PACK_ITEMS: readonly PackItemContext[] = [
     few: 'яблока',
     many: 'яблок',
     containerOne: 'пакет',
+    containerGenSg: 'пакета',
+    containerIncomplete: 'неполного пакета',
     containerFew: 'пакета',
     containerMany: 'пакетов',
     containerPrep: 'в одинаковые пакеты',
@@ -150,6 +160,8 @@ const PACK_ITEMS: readonly PackItemContext[] = [
     few: 'карандаша',
     many: 'карандашей',
     containerOne: 'набор',
+    containerGenSg: 'набора',
+    containerIncomplete: 'неполного набора',
     containerFew: 'набора',
     containerMany: 'наборов',
     containerPrep: 'по одинаковым наборам',

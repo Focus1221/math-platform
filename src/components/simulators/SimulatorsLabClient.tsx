@@ -71,7 +71,7 @@ export default function SimulatorsLabClient({
     };
   }, []);
 
-  function handleResult(isCorrect: boolean) {
+  function handleResult(isCorrect: boolean, meta?: { generatorId?: string }) {
     if (isCorrect) {
       const nextSolved = solved + 1;
       const nextStreak = streak + 1;
@@ -95,7 +95,11 @@ export default function SimulatorsLabClient({
       fetch('/api/simulators/progress', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ simId: activeSim, isCorrect }),
+        body: JSON.stringify({
+          simId: activeSim,
+          generatorId: activeSim === 'generator' ? meta?.generatorId : undefined,
+          isCorrect,
+        }),
       })
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {

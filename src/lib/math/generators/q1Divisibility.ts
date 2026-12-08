@@ -747,7 +747,7 @@ function genDivProperties(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
 
     if (mode === 2) {
       const d = rng.pick([5, 6, 7, 8, 9]);
-      const a = d * rng.int(2, 5) + 1; // взаимно просто с d
+      const a = d * rng.int(2, 5) + 1;
       const right = d * rng.int(2, 5);
       const wrong = new Set<number>();
       while (wrong.size < 3) {
@@ -769,7 +769,6 @@ function genDivProperties(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
       };
     }
 
-    // Хитрый случай: ни одно слагаемое не делится, но остатки складываются!
     const d = rng.pick([4, 5, 6, 7, 8, 9]);
     const r1 = rng.int(1, d - 1);
     const shouldDiv = rng.int(0, 1) === 0;
@@ -864,7 +863,7 @@ function genDivProperties(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
     return {
       signature: `q1_divp::buy_extra::${total}-${k}`,
       kind: 'input',
-      prompt: `Есть **$${total}$ ${item.genPl}**, их раскладывают ${item.containerPrep} по **$${k}$ шт.** Сколько минимум ${item.genPl} нужно **докупить**, чтобы не осталось неполного ${item.containerOne}а?`,
+      prompt: `Есть **$${total}$ ${item.genPl}**, их раскладывают ${item.containerPrep} по **$${k}$ шт.** Сколько минимум ${item.genPl} нужно **докупить**, чтобы не осталось ${item.containerIncomplete}?`,
       answer: String(need),
       placeholder: 'Докупить...',
       hint: `Раздели $${total}$ на $${k}$ с остатком и посмотри, сколько не хватает до полного комплекта из $${k}$ шт.`,
@@ -970,7 +969,6 @@ function genDivRules(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
     }
 
     if (mode === 2) {
-      // Число делится РОВНО на один из делителей {2, 3, 5, 9}
       const buckets: { div: number; nums: number[] }[] = [
         { div: 2, nums: [14, 22, 26, 34, 38, 44, 52, 58, 62, 74] },
         { div: 3, nums: [21, 33, 39, 51, 57, 69, 87, 93] },
@@ -1080,7 +1078,6 @@ function genDivRules(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
       ]);
       const correct = pair.step * rng.int(8, 30);
       const wrong = new Set<number>();
-      // Генерируем хитрые отвлекающие: делятся только на d1 или только на d2
       wrong.add(pair.d1 * rng.int(30, 80));
       while (wrong.size < 3) {
         const cand =
@@ -1158,7 +1155,6 @@ function genDivRules(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   }
 
   if (mode === 1) {
-    // Уникальная последняя цифра 0 или 5, чтобы делилось и на 5, и на 9
     const targetDigit = rng.pick([0, 5]);
     const a = rng.int(1, 8);
     const b = (9 - ((a + targetDigit) % 9)) % 9;
@@ -1178,7 +1174,6 @@ function genDivRules(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   }
 
   if (mode === 2) {
-    // Проверка чека в магазине по признаку на 3 или 9
     const p = pickPerson(rng);
     const qty = rng.pick([3, 9]);
     const ok = rng.int(0, 1) === 0;
@@ -1203,7 +1198,6 @@ function genDivRules(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
     };
   }
 
-  // Наименьшее трёхзначное число из цифр, кратное 5
   const d1 = rng.int(1, 4);
   const d2 = rng.pick([6, 7, 8, 9]);
   const shown = rng.shuffle([5, d1, d2]);
@@ -1248,8 +1242,8 @@ function genPowers(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
     }
 
     if (mode === 1) {
-      const base = rng.int(3, 9);
       const exp = rng.int(3, 6);
+      const base = rng.pick([2, 3, 4, 5, 6, 7, 8, 9].filter((x) => x !== exp));
       const prodStr = Array.from({ length: exp }, () => base).join(' \\cdot ');
       const right = `$${base}^{${exp}}$`;
       const wrong1 = `$${exp}^{${base}}$`;
@@ -1268,7 +1262,7 @@ function genPowers(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
     }
 
     if (mode === 2) {
-      const base = rng.pick([3, 4, 5, 6, 7]);
+      const base = rng.pick([4, 5, 6, 7, 8]);
       const right = `$${base}^2 = ${base * base}$`;
       const w1 = `$${base}^2 = ${base * 2}$`;
       const w2 = `$2^3 = 6$`;
@@ -1426,7 +1420,6 @@ function genPowers(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   }
 
   if (mode === 2) {
-    // Последняя цифра степени (без калькулятора)
     if (rng.int(0, 1) === 0) {
       const base = rng.pick([5, 6, 10, 15, 26]);
       const exp = rng.int(4, 9);
@@ -1463,7 +1456,6 @@ function genPowers(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
     };
   }
 
-  // Уравнение со степенью: x^2 + b = c
   const x = rng.int(3, 10);
   const b = rng.int(6, 25);
   const c = x * x + b;
@@ -1640,7 +1632,6 @@ function genFactorization(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
       };
     }
 
-    // Проверка делимости по готовому разложению
     const shouldDiv = rng.int(0, 1) === 0;
     const d = shouldDiv
       ? rng.pick([6, 10, 12, 14, 15, 21, 35])
@@ -1806,7 +1797,6 @@ function genGcdLcm(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
     }
 
     if (mode === 2) {
-      // НОД по готовым разложениям
       const e2a = rng.int(1, 3);
       const e3a = rng.int(1, 2);
       const e5a = rng.int(0, 1);
@@ -1887,7 +1877,6 @@ function genGcdLcm(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
     }
 
     if (mode === 1) {
-      // НОК по готовым разложениям
       const e2a = rng.int(1, 2);
       const e3a = 1;
       const e2b = rng.int(1, 2);

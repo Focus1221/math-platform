@@ -103,9 +103,10 @@ function makeDiagramTask(): DiagramTask {
   }
   const total = randInt(0, 1) === 0 ? 20 : 25;
   const labels = ['Яблоки', 'Груши', 'Бананы', 'Сливы'];
-  const v0 = randInt(3, 8);
-  const v1 = randInt(3, 7);
-  const v2 = randInt(2, 6);
+  const v0 = randInt(3, 7);
+  const v1 = randInt(3, 6);
+  const maxV2 = Math.min(6, total - v0 - v1 - 2);
+  const v2 = randInt(2, Math.max(2, maxV2));
   const v3 = total - v0 - v1 - v2;
   const values = [v0, v1, v2, v3];
   const targetIdx = randInt(0, 3);

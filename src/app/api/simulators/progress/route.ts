@@ -1,6 +1,14 @@
 import { NextResponse } from 'next/server';
 import { createServerSupabase } from '@/lib/supabase/server';
 import { createAdminSupabase } from '@/lib/supabase/admin';
+import { ALL_GENERATORS } from '@/lib/math/generators';
+
+function parseOrderIndexFromGenerator(generatorId: string): number | null {
+  const entry = ALL_GENERATORS[generatorId];
+  if (!entry) return null;
+  const match = entry.title.match(/^\s*(\d+)\./);
+  return match ? Number(match[1]) : null;
+}
 
 export async function POST(request: Request) {
   try {
@@ -16,24 +24,77 @@ export async function POST(request: Request) {
 
     const body = await request.json();
     const simId = String(body.simId || 'generator').trim();
+    const generatorId = body.generatorId ? String(body.generatorId).trim() : '';
     const isCorrect = Boolean(body.isCorrect);
 
     const admin = createAdminSupabase();
 
-    // Ищем тему с подходящим симулятором (или первую тему курса как запасной вариант)
-    const targetSimType = simId === 'generator' ? 'arithmetic' : simId;
-    let { data: topic } = await admin
-      .from('topics')
+    // Определяем целевой курс по классу ученика (по умолчанию 5 класс)
+    const { data: prof } = await admin
+      .from('profiles')
+      .select('grade_number')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    const targetGrade = Number(prof?.grade_number || 5);
+    let { data: course } = await admin
+      .from('courses')
       .select('id')
-      .eq('sim_type', targetSimType)
-      .order('order_index', { ascending: true })
+      .eq('grade_number', targetGrade)
+      .order('id', { ascending: true })
       .limit(1)
       .maybeSingle();
+
+    if (!course) {
+      const { data: firstCourse } = await admin
+        .from('courses')
+        .select('id')
+        .order('grade_number', { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      course = firstCourse;
+    }
+
+    if (!course) {
+      return NextResponse.json({ ok: true, skipped: true });
+    }
+
+    let topic: { id: string } | null = null;
+
+    // 1. Для генератора задач привязываем прогресс точно к выбранной теме по order_index
+    if (simId === 'generator' && generatorId) {
+      const orderIdx = parseOrderIndexFromGenerator(generatorId);
+      if (orderIdx !== null) {
+        const { data: byOrder } = await admin
+          .from('topics')
+          .select('id')
+          .eq('course_id', course.id)
+          .eq('order_index', orderIdx)
+          .limit(1)
+          .maybeSingle();
+        topic = byOrder;
+      }
+    }
+
+    // 2. Для визуальных песочниц ищем профильную тему внутри курса ученика
+    if (!topic) {
+      const targetSimType = simId === 'generator' ? 'arithmetic' : simId;
+      const { data: bySim } = await admin
+        .from('topics')
+        .select('id')
+        .eq('course_id', course.id)
+        .eq('sim_type', targetSimType)
+        .order('order_index', { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      topic = bySim;
+    }
 
     if (!topic) {
       const { data: fallback } = await admin
         .from('topics')
         .select('id')
+        .eq('course_id', course.id)
         .order('order_index', { ascending: true })
         .limit(1)
         .maybeSingle();
@@ -55,14 +116,17 @@ export async function POST(request: Request) {
       Number(existing?.sim_correct_count || 0) + (isCorrect ? 1 : 0);
     const nextStreak = isCorrect ? Number(existing?.sim_streak || 0) + 1 : 0;
 
-    const { error } = await admin.from('topic_progress').upsert({
-      student_id: user.id,
-      topic_id: topic.id,
-      completed: Boolean(existing?.completed),
-      sim_correct_count: nextCorrect,
-      sim_streak: nextStreak,
-      updated_at: new Date().toISOString(),
-    });
+    const { error } = await admin.from('topic_progress').upsert(
+      {
+        student_id: user.id,
+        topic_id: topic.id,
+        completed: Boolean(existing?.completed),
+        sim_correct_count: nextCorrect,
+        sim_streak: nextStreak,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'student_id,topic_id' }
+    );
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });

@@ -782,21 +782,34 @@ const CHART_DATA = [
   { label: 'Роботы', value: 3, color: '#EC4899' },
 ];
 
+const CHART_TOTAL = CHART_DATA.reduce((s, d) => s + d.value, 0);
+const CHART_MAX = Math.max(...CHART_DATA.map((d) => d.value));
+
+const CHART_SLICES = (() => {
+  const result: {
+    label: string;
+    value: number;
+    color: string;
+    start: number;
+    deg: number;
+    pct: number;
+  }[] = [];
+  let acc = 0;
+  for (const d of CHART_DATA) {
+    const deg = (d.value / CHART_TOTAL) * 360;
+    result.push({
+      ...d,
+      start: acc,
+      deg,
+      pct: Math.round((d.value / CHART_TOTAL) * 100),
+    });
+    acc += deg;
+  }
+  return result;
+})();
+
 export function SceneDiagramsSwitch() {
   const [chartType, setChartType] = useState<'pie' | 'bar' | 'line'>('pie');
-
-  const total = CHART_DATA.reduce((s, d) => s + d.value, 0);
-  const maxVal = Math.max(...CHART_DATA.map((d) => d.value));
-
-  const slices = (() => {
-    let acc = 0;
-    return CHART_DATA.map((d) => {
-      const deg = (d.value / total) * 360;
-      const start = acc;
-      acc += deg;
-      return { ...d, start, deg, pct: Math.round((d.value / total) * 100) };
-    });
-  })();
 
   return (
     <div className="space-y-4">
@@ -832,7 +845,7 @@ export function SceneDiagramsSwitch() {
       <div className="rounded-2xl bg-slate-50 border-2 border-slate-200 p-4 flex flex-col sm:flex-row items-center justify-around gap-4">
         {chartType === 'pie' && (
           <svg viewBox="0 0 180 180" className="w-44 h-44 shrink-0 animate-pop">
-            {slices.map((s) => {
+            {CHART_SLICES.map((s) => {
               const r = 74;
               const cx = 90;
               const cy = 90;
@@ -864,7 +877,7 @@ export function SceneDiagramsSwitch() {
                 <div
                   className="w-full rounded-t-xl"
                   style={{
-                    height: `${Math.round((d.value / maxVal) * 80)}%`,
+                    height: `${Math.round((d.value / CHART_MAX) * 80)}%`,
                     backgroundColor: d.color,
                   }}
                 />
@@ -882,12 +895,12 @@ export function SceneDiagramsSwitch() {
               stroke="#4F46E5"
               strokeWidth={3}
               points={CHART_DATA.map(
-                (d, i) => `${44 + i * 54},${132 - (d.value / maxVal) * 100}`
+                (d, i) => `${44 + i * 54},${132 - (d.value / CHART_MAX) * 100}`
               ).join(' ')}
             />
             {CHART_DATA.map((d, i) => {
               const x = 44 + i * 54;
-              const y = 132 - (d.value / maxVal) * 100;
+              const y = 132 - (d.value / CHART_MAX) * 100;
               return (
                 <g key={d.label}>
                   <circle cx={x} cy={y} r={6} fill={d.color} stroke="#FFFFFF" strokeWidth={2} />
@@ -904,7 +917,7 @@ export function SceneDiagramsSwitch() {
         )}
 
         <div className="space-y-1.5 w-full max-w-[240px]">
-          {slices.map((s) => (
+          {CHART_SLICES.map((s) => (
             <div
               key={s.label}
               className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold"

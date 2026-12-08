@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { playSound } from '@/lib/audio/sound';
+import { isSafeHttpUrl } from './MaterialPreviewModal';
 import PercentGridSim from '@/components/simulators/PercentGridSim';
 import DiagramsSim from '@/components/simulators/DiagramsSim';
 import CoordRaySim from '@/components/simulators/CoordRaySim';
@@ -68,7 +69,7 @@ interface Props {
   profile: Profile | null;
   isTopicCompleted: boolean;
   onMaterialsChanged: (next: Material[]) => void;
-  onProblemSolved?: (totalSolved: number) => void;
+  onProblemSolved?: (totalSolved: number) => boolean | void;
 }
 
 export default function InteractiveTab({
@@ -91,10 +92,30 @@ export default function InteractiveTab({
   const [embedTitle, setEmbedTitle] = useState('');
   const [embedInput, setEmbedInput] = useState('');
 
+  const correctCountRef = useRef(0);
+  const streakRef = useRef(0);
+  const completedRef = useRef(isTopicCompleted);
+  const activeTopicIdRef = useRef(topic.id);
+
+  useEffect(() => {
+    completedRef.current = isTopicCompleted;
+  }, [isTopicCompleted]);
+
+  useEffect(() => {
+    activeTopicIdRef.current = topic.id;
+  }, [topic.id]);
+
   // При смене темы подбираем профильный тренажёр и подгружаем счётчик ученика из БД
   useEffect(() => {
     setActiveSim(resolveDefaultSim(topic));
-    if (!profile) return;
+    correctCountRef.current = 0;
+    streakRef.current = 0;
+
+    if (!profile) {
+      setCorrectCount(0);
+      setStreak(0);
+      return;
+    }
 
     let cancelled = false;
     supabase
@@ -104,13 +125,13 @@ export default function InteractiveTab({
       .eq('topic_id', topic.id)
       .maybeSingle()
       .then(({ data }) => {
-        if (!cancelled && data) {
-          setCorrectCount(data.sim_correct_count || 0);
-          setStreak(data.sim_streak || 0);
-        } else if (!cancelled) {
-          setCorrectCount(0);
-          setStreak(0);
-        }
+        if (cancelled) return;
+        const nextC = Number(data?.sim_correct_count || 0);
+        const nextS = Number(data?.sim_streak || 0);
+        correctCountRef.current = nextC;
+        streakRef.current = nextS;
+        setCorrectCount(nextC);
+        setStreak(nextS);
       });
 
     return () => {
@@ -119,8 +140,14 @@ export default function InteractiveTab({
   }, [topic.id, topic.title, topic.sim_type, profile?.id]);
 
   async function handleSimResult(isCorrect: boolean) {
-    const nextCorrect = isCorrect ? correctCount + 1 : correctCount;
-    const nextStreak = isCorrect ? streak + 1 : 0;
+    const targetTopicId = topic.id;
+    const nextCorrect = isCorrect
+      ? correctCountRef.current + 1
+      : correctCountRef.current;
+    const nextStreak = isCorrect ? streakRef.current + 1 : 0;
+
+    correctCountRef.current = nextCorrect;
+    streakRef.current = nextStreak;
     setCorrectCount(nextCorrect);
     setStreak(nextStreak);
 
@@ -131,26 +158,48 @@ export default function InteractiveTab({
     }
 
     if (!profile) return;
-    if (isCorrect) {
-      onProblemSolved?.(nextCorrect);
+
+    // 1. Сначала фиксируем прогресс тренажёра в БД, чтобы серверная геймификация видела актуальный sim_correct_count
+    const { error: upsertErr } = await supabase.from('topic_progress').upsert(
+      {
+        student_id: profile.id,
+        topic_id: targetTopicId,
+        completed: completedRef.current,
+        sim_correct_count: nextCorrect,
+        sim_streak: nextStreak,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'student_id,topic_id' }
+    );
+
+    if (upsertErr || !isCorrect || activeTopicIdRef.current !== targetTopicId) {
+      return;
     }
 
-    await supabase.from('topic_progress').upsert({
-      student_id: profile.id,
-      topic_id: topic.id,
-      completed: isTopicCompleted,
-      sim_correct_count: nextCorrect,
-      sim_streak: nextStreak,
-      updated_at: new Date().toISOString(),
-    });
+    // 2. Теперь запускаем геймификацию и, если выполнены все звёзды, сохраняем completed = true
+    const autoCompletedNow = Boolean(onProblemSolved?.(nextCorrect));
+    if (autoCompletedNow && !completedRef.current) {
+      completedRef.current = true;
+      await supabase.from('topic_progress').upsert(
+        {
+          student_id: profile.id,
+          topic_id: targetTopicId,
+          completed: true,
+          sim_correct_count: correctCountRef.current,
+          sim_streak: streakRef.current,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'student_id,topic_id' }
+      );
+    }
   }
 
   async function handleAddEmbed(e: React.FormEvent) {
     e.preventDefault();
     if (!embedTitle.trim() || !embedInput.trim()) return;
     const match = embedInput.match(/src\s*=\s*["']([^"']+)["']/i);
-    const src = match ? match[1] : embedInput.trim();
-    if (!/^https?:\/\//i.test(src)) {
+    const src = (match ? match[1] : embedInput).trim();
+    if (!isSafeHttpUrl(src)) {
       alert('Укажите корректную ссылку https://... или код <iframe src="...">');
       return;
     }
@@ -178,7 +227,9 @@ export default function InteractiveTab({
     onMaterialsChanged(materials.filter((m) => m.id !== id));
   }
 
-  const embeds = materials.filter((m) => m.kind === 'iframe_game');
+  const embeds = materials.filter(
+    (m) => m.kind === 'iframe_game' && m.url && isSafeHttpUrl(m.url)
+  );
 
   return (
     <div className="space-y-5">
@@ -289,6 +340,9 @@ export default function InteractiveTab({
                 <div className="aspect-video bg-slate-100">
                   <iframe
                     src={em.url || ''}
+                    title={em.title}
+                    sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-forms"
+                    referrerPolicy="no-referrer"
                     className="w-full h-full border-0"
                     allowFullScreen
                     loading="lazy"

@@ -1,24 +1,19 @@
 import { Suspense } from 'react';
 import { connection } from 'next/server';
 import { createServerSupabase } from '@/lib/supabase/server';
+import { getLocalDateISO } from '@/lib/format/cleanTopic';
 import TodayClient, {
   type RecentGradedCard,
   type TodayScheduleCard,
 } from '@/components/today/TodayClient';
 import type { Course, Profile } from '@/types/db';
 
-function getKzDateISO(offsetDays = 0): string {
-  const now = new Date();
-  now.setDate(now.getDate() + offsetDays);
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Almaty' }).format(now);
-}
-
 async function TodayContent() {
   await connection();
   const supabase = await createServerSupabase();
 
-  const todayIso = getKzDateISO(0);
-  const tomorrowIso = getKzDateISO(1);
+  const todayIso = getLocalDateISO(0);
+  const tomorrowIso = getLocalDateISO(1);
 
   const {
     data: { user },
@@ -44,10 +39,11 @@ async function TodayContent() {
   let studentClassroom: { id: string; name: string; join_code: string } | null = null;
   let teacherClassrooms: { id: string; name: string; join_code: string }[] = [];
 
-  if (isTeacher) {
+  if (isTeacher && user) {
     const { data } = await supabase
       .from('classrooms')
       .select('id, name, join_code')
+      .eq('teacher_id', user.id)
       .order('name');
     teacherClassrooms = data || [];
   } else if (profile?.classroom_id) {
@@ -81,7 +77,7 @@ async function TodayContent() {
     }
   }
 
-  // Загружаем расписание класса (или всех классов для учителя)
+  // Загружаем расписание класса (или собственных классов учителя)
   let rawSchedules: {
     id: string;
     classroom_id: string;
@@ -91,17 +87,22 @@ async function TodayContent() {
     note: string;
   }[] = [];
 
-  if (isTeacher || profile?.classroom_id) {
-    let q = supabase
+  if (isTeacher) {
+    const ownedClassIds = teacherClassrooms.map((c) => c.id);
+    if (ownedClassIds.length > 0) {
+      const { data } = await supabase
+        .from('class_schedule')
+        .select('id, classroom_id, topic_id, lesson_date, hw_due_date, note')
+        .in('classroom_id', ownedClassIds)
+        .order('lesson_date', { ascending: true });
+      rawSchedules = data || [];
+    }
+  } else if (profile?.classroom_id) {
+    const { data } = await supabase
       .from('class_schedule')
       .select('id, classroom_id, topic_id, lesson_date, hw_due_date, note')
+      .eq('classroom_id', profile.classroom_id)
       .order('lesson_date', { ascending: true });
-
-    if (!isTeacher && profile?.classroom_id) {
-      q = q.eq('classroom_id', profile.classroom_id);
-    }
-
-    const { data } = await q;
     rawSchedules = data || [];
   }
 
@@ -124,8 +125,14 @@ async function TodayContent() {
     }
   >();
 
-  const topicTasksMap = new Map<string, { id: string; points: number }[]>();
-  const userSubMap = new Map<string, { score: number; status: string }>();
+  const topicTasksMap = new Map<
+    string,
+    { id: string; points: number; type: string }[]
+  >();
+  const userSubMap = new Map<
+    string,
+    { score: number; status: string; is_correct: boolean | null }
+  >();
 
   if (scheduleTopicIds.length > 0) {
     const [{ data: topicRows }, { data: taskRows }] = await Promise.all([
@@ -135,7 +142,7 @@ async function TodayContent() {
         .in('id', scheduleTopicIds),
       supabase
         .from('homework_tasks')
-        .select('id, topic_id, points')
+        .select('id, topic_id, points, type')
         .in('topic_id', scheduleTopicIds),
     ]);
 
@@ -147,19 +154,27 @@ async function TodayContent() {
     for (const task of taskRows || []) {
       allTaskIds.push(task.id);
       const list = topicTasksMap.get(task.topic_id) || [];
-      list.push({ id: task.id, points: Number(task.points || 0) });
+      list.push({
+        id: task.id,
+        points: Number(task.points || 0),
+        type: String(task.type || 'input'),
+      });
       topicTasksMap.set(task.topic_id, list);
     }
 
     if (user && allTaskIds.length > 0) {
       const { data: subRows } = await supabase
         .from('submissions')
-        .select('task_id, score, status')
+        .select('task_id, score, status, is_correct')
         .eq('student_id', user.id)
         .in('task_id', allTaskIds);
 
       for (const s of subRows || []) {
-        userSubMap.set(s.task_id, { score: Number(s.score || 0), status: s.status });
+        userSubMap.set(s.task_id, {
+          score: Number(s.score || 0),
+          status: s.status,
+          is_correct: typeof s.is_correct === 'boolean' ? s.is_correct : null,
+        });
       }
     }
   }
@@ -179,10 +194,19 @@ async function TodayContent() {
     for (const task of tasks) {
       maxPoints += task.points;
       const sub = userSubMap.get(task.id);
-      if (sub) {
-        doneTasks++;
-        earnedPoints += sub.score;
-      }
+      if (!sub) continue;
+
+      earnedPoints += sub.score;
+
+      const isDone = topic.is_assessment
+        ? sub.status === 'checked' ||
+          sub.status === 'pending_review' ||
+          sub.status === 'graded'
+        : task.type === 'open'
+          ? sub.status === 'pending_review' || sub.status === 'graded'
+          : sub.is_correct === true;
+
+      if (isDone) doneTasks++;
     }
 
     schedules.push({

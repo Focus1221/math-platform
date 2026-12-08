@@ -19,7 +19,7 @@ import type { Topic } from '@/types/db';
 interface Props {
   initialSimType?: string;
   topic?: Topic | null;
-  onResult: (isCorrect: boolean) => void;
+  onResult: (isCorrect: boolean, meta?: { generatorId: string }) => void;
 }
 
 const DIFF_META: {
@@ -59,8 +59,10 @@ export default function TaskGeneratorSim({
   topic = null,
   onResult,
 }: Props) {
+  const topicKey = `${topic?.id || ''}:${initialSimType}`;
   const resolvedInitialId = resolveGeneratorIdForTopic(topic, initialSimType);
 
+  const [prevTopicKey, setPrevTopicKey] = useState<string>(topicKey);
   const [generatorId, setGeneratorId] = useState<string>(resolvedInitialId);
   const [difficulty, setDifficulty] = useState<TaskDifficulty>('base');
   const [task, setTask] = useState<GeneratedTask>(() =>
@@ -81,11 +83,30 @@ export default function TaskGeneratorSim({
     null
   );
 
+  // Синхронизация при смене темы урока без useEffect и без лишних рендеров
+  if (prevTopicKey !== topicKey) {
+    setPrevTopicKey(topicKey);
+    setGeneratorId(resolvedInitialId);
+    setDifficulty('base');
+    setTask(
+      generateFreshTask(
+        resolvedInitialId,
+        'base',
+        [],
+        getDeterministicSeed(resolvedInitialId, 'base')
+      )
+    );
+    setInput('');
+    setPickedChoice(null);
+    setSolvedCurrent(false);
+    setShowHint(false);
+    setShowSteps(false);
+    setLevelStreak(0);
+    setFeedback(null);
+  }
+
   const recentSignaturesRef = useRef<string[]>([task.signature]);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const prevTopicKeyRef = useRef<string>(
-    `${topic?.id || ''}:${initialSimType}`
-  );
 
   function clearPendingTimer() {
     if (timerRef.current) {
@@ -93,6 +114,13 @@ export default function TaskGeneratorSim({
       timerRef.current = null;
     }
   }
+
+  useEffect(() => {
+    clearPendingTimer();
+    recentSignaturesRef.current = [task.signature];
+    // Сбрасываем историю сигнатур только при смене темы урока
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [topicKey]);
 
   useEffect(() => {
     return () => clearPendingTimer();
@@ -123,25 +151,12 @@ export default function TaskGeneratorSim({
     if (resetStreak) setLevelStreak(0);
   }
 
-  // При переключении темы урока подбираем её профильный генератор
-  useEffect(() => {
-    const nextKey = `${topic?.id || ''}:${initialSimType}`;
-    if (prevTopicKeyRef.current === nextKey) return;
-    prevTopicKeyRef.current = nextKey;
-
-    const nextGenId = resolveGeneratorIdForTopic(topic, initialSimType);
-    setGeneratorId(nextGenId);
-    setDifficulty('base');
-    recentSignaturesRef.current = [];
-    loadNextTask(nextGenId, 'base', true);
-  }, [topic?.id, topic?.order_index, topic?.quarter, topic?.title, topic?.sim_type, initialSimType]);
-
   function handleAnswerEvaluation(rawAnswer: string) {
     if (solvedCurrent) return;
     clearPendingTimer();
 
     const ok = isTaskAnswerCorrect(rawAnswer, task);
-    onResult(ok);
+    onResult(ok, { generatorId });
 
     if (ok) {
       setSolvedCurrent(true);

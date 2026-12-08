@@ -139,10 +139,25 @@ export default function LessonSlidesPlayer({
   const meta = SLIDE_META[slide?.type || 'concept'] || SLIDE_META.concept;
 
   useEffect(() => {
-    if (viewMode !== 'slides') return;
+    if (viewMode !== 'slides' || boardMode) return;
     function onKeyDown(e: KeyboardEvent) {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (
+        document.querySelector(
+          '.mathboard-ui, [role="dialog"], .fixed.inset-0.z-50'
+        )
+      ) {
+        return;
+      }
       if (e.key === 'ArrowRight') {
         setIndex((i) => Math.min(slides.length - 1, i + 1));
       } else if (e.key === 'ArrowLeft') {
@@ -151,7 +166,7 @@ export default function LessonSlidesPlayer({
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [viewMode, slides.length]);
+  }, [viewMode, boardMode, slides.length]);
 
   function goPrev() {
     if (safeIndex <= 0) return;

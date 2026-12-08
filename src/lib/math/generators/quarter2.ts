@@ -323,8 +323,8 @@ function genAddSubFrac(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   const b = rng.int(1, d2 - 1);
   const m1 = a * (L / d1);
   const m2 = b * (L / d2);
-  const [bigN, bigD, smallN, smallD, bigM, smallM] =
-    m1 >= m2 ? [a, d1, b, d2, m1, m2] : [b, d2, a, d1, m2, m1];
+  const [smallN, smallD, bigM, smallM] =
+    m1 >= m2 ? [b, d2, m1, m2] : [a, d1, m2, m1];
 
   const top = bigM === smallM ? bigM + 1 : bigM - smallM;
   const rhsNum = smallM + top;

@@ -71,12 +71,21 @@ async function CourseDetailContent({
     completedIds = (prog || []).map((p: { topic_id: string }) => p.topic_id);
 
     if (profile?.role === 'teacher') {
-      const [{ data: clsRows }, { data: schRows }] = await Promise.all([
-        supabase.from('classrooms').select('id, name, join_code').order('name'),
-        supabase.from('class_schedule').select('*'),
-      ]);
+      const { data: clsRows } = await supabase
+        .from('classrooms')
+        .select('id, name, join_code')
+        .eq('teacher_id', user.id)
+        .order('name');
       classrooms = clsRows || [];
-      schedules = (schRows as ClassScheduleItem[]) || [];
+
+      const ownedClassIds = classrooms.map((c) => c.id);
+      if (ownedClassIds.length > 0) {
+        const { data: schRows } = await supabase
+          .from('class_schedule')
+          .select('*')
+          .in('classroom_id', ownedClassIds);
+        schedules = (schRows as ClassScheduleItem[]) || [];
+      }
     } else if (profile?.classroom_id) {
       const { data: schRows } = await supabase
         .from('class_schedule')

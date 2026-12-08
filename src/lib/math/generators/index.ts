@@ -49,10 +49,10 @@ const Q1_ORDER_MAP: Record<number, string> = {
 const Q2_ORDER_MAP: Record<number, string> = {
   21: 'q2_common_compare',
   22: 'q2_add_sub_frac',
-  23: 'q2_add_sub_frac',
+  23: 'q2_add_mixed',
   24: 'q2_sub_mixed',
-  25: 'q2_add_mixed',
-  26: 'q2_mul_frac',
+  25: 'q2_mul_frac',
+  26: 'q2_reciprocal',
   27: 'q2_div_frac',
   28: 'q2_soch',
 };
@@ -93,17 +93,52 @@ const Q4_ORDER_MAP: Record<number, string> = {
   58: 'q4_final_review',
 };
 
+function resolveQ2ByTitle(title: string): string | null {
+  if (title.includes('соч')) return 'q2_soch';
+  if (title.includes('взаимно обратн')) return 'q2_reciprocal';
+  if (title.includes('делен') && (title.includes('дроб') || title.includes('смешан'))) {
+    return 'q2_div_frac';
+  }
+  if (title.includes('умножен') && (title.includes('дроб') || title.includes('смешан'))) {
+    return 'q2_mul_frac';
+  }
+  if (title.includes('вычитан') && (title.includes('смешан') || title.includes('натуральн'))) {
+    return 'q2_sub_mixed';
+  }
+  if (title.includes('сложен') && title.includes('смешан')) {
+    return 'q2_add_mixed';
+  }
+  if (
+    (title.includes('общ') && title.includes('знаменател')) ||
+    (title.includes('сравнен') && (title.includes('дроб') || title.includes('смешан')))
+  ) {
+    return 'q2_common_compare';
+  }
+  if ((title.includes('сложен') || title.includes('вычитан')) && title.includes('дроб')) {
+    return 'q2_add_sub_frac';
+  }
+  return null;
+}
+
 export function resolveGeneratorIdForTopic(
   topic?: Pick<Topic, 'order_index' | 'quarter' | 'title' | 'sim_type'> | null,
   fallbackSimType?: string
 ): string {
   if (topic) {
-    // 1. Точное попадание по четверти и порядковому номеру программы 5 класса
+    const title = topic.title.toLowerCase();
+
+    // 1. Для 2-й четверти сначала матчим название (чтобы q2_reciprocal и смешанные всегда попадали точно)
+    if (topic.quarter === 2) {
+      const byTitle = resolveQ2ByTitle(title);
+      if (byTitle) return byTitle;
+      if (Q2_ORDER_MAP[topic.order_index]) {
+        return Q2_ORDER_MAP[topic.order_index];
+      }
+    }
+
+    // 2. Точное попадание по четверти и порядковому номеру программы 5 класса
     if (topic.quarter === 1 && Q1_ORDER_MAP[topic.order_index]) {
       return Q1_ORDER_MAP[topic.order_index];
-    }
-    if (topic.quarter === 2 && Q2_ORDER_MAP[topic.order_index]) {
-      return Q2_ORDER_MAP[topic.order_index];
     }
     if (topic.quarter === 3 && Q3_ORDER_MAP[topic.order_index]) {
       return Q3_ORDER_MAP[topic.order_index];
@@ -112,10 +147,14 @@ export function resolveGeneratorIdForTopic(
       return Q4_ORDER_MAP[topic.order_index];
     }
 
-    // 2. Резервное распознавание по названию темы
-    const title = topic.title.toLowerCase();
-
+    // 3. Резервное распознавание по названию темы
     if (title.includes('итоговое повторение')) return 'q4_final_review';
+    if (title.includes('эйлер') || (title.includes('текстов') && title.includes('множеств'))) {
+      return 'q3_sets_venn_word';
+    }
+    if (title.includes('объединен') || title.includes('пересечен')) return 'q3_sets_ops';
+    if (title.includes('множеств')) return 'q3_sets_intro';
+
     if (title.includes('разрезан') || title.includes('складыван')) return 'q4_cut_fold';
     if (title.includes('параллелепипед') || title.includes('развёртк') || title.includes('развертк')) {
       return 'q4_solid_net';
@@ -137,11 +176,6 @@ export function resolveGeneratorIdForTopic(
     if (title.includes('дроби от числа') || title.includes('числа по его дроби')) {
       return 'q3_frac_parts';
     }
-    if (title.includes('эйлер') || (title.includes('текстов') && title.includes('множеств'))) {
-      return 'q3_sets_venn_word';
-    }
-    if (title.includes('объединен') || title.includes('пересечен')) return 'q3_sets_ops';
-    if (title.includes('множеств')) return 'q3_sets_intro';
 
     if (title.includes('десятичн')) {
       if (title.includes('округлен')) return 'q3_dec_round';
@@ -157,18 +191,9 @@ export function resolveGeneratorIdForTopic(
       return 'q3_dec_intro';
     }
 
-    if (title.includes('делен') && (title.includes('дроб') || title.includes('смешан'))) {
-      return 'q2_div_frac';
-    }
-    if (title.includes('умножен') && (title.includes('дроб') || title.includes('смешан'))) {
-      return 'q2_mul_frac';
-    }
-    if (title.includes('взаимно обратн')) return 'q2_reciprocal';
-    if (title.includes('вычитан') && title.includes('натуральн')) return 'q2_sub_mixed';
-    if (title.includes('смешан') && (title.includes('сложен') || title.includes('вычитан'))) {
-      return 'q2_add_mixed';
-    }
-    if (title.includes('общ') && title.includes('знаменател')) return 'q2_common_compare';
+    const q2Fallback = resolveQ2ByTitle(title);
+    if (q2Fallback) return q2Fallback;
+
     if (title.includes('дроб')) return 'q2_add_sub_frac';
     if (title.includes('уравнен')) return 'q1_equations';
     if (title.includes('выражен')) return 'q1_expressions';

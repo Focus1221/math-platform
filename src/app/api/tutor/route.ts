@@ -1,9 +1,51 @@
 import { NextResponse } from 'next/server';
 import { createServerSupabase } from '@/lib/supabase/server';
+import { callGemini } from '@/lib/ai/gemini';
 
 export const maxDuration = 60;
 
 type TutorMode = 'socratic' | 'error' | 'analog' | 'visual';
+
+const MAX_INPUT_LENGTH = 1500;
+const RATE_LIMIT_MAX = 20;
+const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
+
+const userRequestTimestamps = new Map<string, number[]>();
+
+function checkTutorRateLimit(userId: string): {
+  allowed: boolean;
+  retryAfterMin: number;
+} {
+  const now = Date.now();
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+
+  // Периодическая очистка устаревших записей, чтобы Map не разрастался
+  if (userRequestTimestamps.size > 500) {
+    for (const [uid, list] of userRequestTimestamps.entries()) {
+      const fresh = list.filter((ts) => ts > cutoff);
+      if (fresh.length === 0) userRequestTimestamps.delete(uid);
+      else userRequestTimestamps.set(uid, fresh);
+    }
+  }
+
+  const prev = (userRequestTimestamps.get(userId) || []).filter(
+    (ts) => ts > cutoff
+  );
+
+  if (prev.length >= RATE_LIMIT_MAX) {
+    const oldest = prev[0];
+    const retryAfterMin = Math.max(
+      1,
+      Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 60_000)
+    );
+    userRequestTimestamps.set(userId, prev);
+    return { allowed: false, retryAfterMin };
+  }
+
+  prev.push(now);
+  userRequestTimestamps.set(userId, prev);
+  return { allowed: true, retryAfterMin: 0 };
+}
 
 const MODE_INSTRUCTIONS: Record<TutorMode, { label: string; prompt: string }> = {
   socratic: {
@@ -27,35 +69,6 @@ const MODE_INSTRUCTIONS: Record<TutorMode, { label: string; prompt: string }> = 
       'Объясни суть этой задачи образно и наглядно (на примере долей, полосок, координатного луча или жизненной ситуации), не выдавая готовый численный ответ.',
   },
 };
-
-const MODELS = [
-  'gemini-4-hydrogen',
-  'gemini-3.8-flash',
-  'gemini-3.6-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
-];
-
-interface GeminiPart {
-  text?: string;
-  thought?: boolean;
-}
-
-function extractReplyText(data: {
-  candidates?: { content?: { parts?: GeminiPart[] } }[];
-}): string {
-  const parts = data?.candidates?.[0]?.content?.parts || [];
-  const finalParts = parts.filter(
-    (p) => !p.thought && typeof p.text === 'string' && p.text.trim().length > 0
-  );
-  if (finalParts.length > 0) {
-    return finalParts
-      .map((p) => p.text)
-      .join('\n')
-      .trim();
-  }
-  return (parts[parts.length - 1]?.text || '').trim();
-}
 
 export async function POST(request: Request) {
   try {
@@ -94,6 +107,25 @@ export async function POST(request: Request) {
       );
     }
 
+    if (problem.length > MAX_INPUT_LENGTH || attempt.length > MAX_INPUT_LENGTH) {
+      return NextResponse.json(
+        {
+          error: `Условие и попытка решения не должны превышать ${MAX_INPUT_LENGTH} символов.`,
+        },
+        { status: 400 }
+      );
+    }
+
+    const rate = checkTutorRateLimit(user.id);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        {
+          error: `Ты задал(а) много вопросов подряд. Сделай паузу на ${rate.retryAfterMin} мин и попробуй шаг самостоятельно!`,
+        },
+        { status: 429 }
+      );
+    }
+
     // Проверяем тему и режим СОР/СОЧ прямо в базе данных
     const { data: topic, error: topicErr } = await supabase
       .from('topics')
@@ -112,16 +144,6 @@ export async function POST(request: Request) {
             'Режим академической честности («Адал азамат»): во время СОР и СОЧ ИИ-помощник отключён.',
         },
         { status: 403 }
-      );
-    }
-
-    const apiKey = (process.env.GEMINI_API_KEY || '')
-      .trim()
-      .replace(/^["']|["']$/g, '');
-    if (!apiKey) {
-      return NextResponse.json(
-        { error: 'На сервере не настроен GEMINI_API_KEY.' },
-        { status: 500 }
       );
     }
 
@@ -148,87 +170,29 @@ export async function POST(request: Request) {
 Выбранная функция помощи: ${chosen.label}.
 Инструкция: ${chosen.prompt}`;
 
-    let geminiData: {
-      candidates?: { content?: { parts?: GeminiPart[] } }[];
-    } | null = null;
-    let lastStatus = 502;
-    let lastReason = 'Нет ответа от Gemini';
-    const attempts: string[] = [];
+    const result = await callGemini({
+      systemInstruction: systemPrompt,
+      parts: [{ text: userPrompt }],
+      temperature: 0.6,
+      maxOutputTokens: 2048,
+      logLabel: 'ИИ-тьютор',
+    });
 
-    for (const model of MODELS) {
-      const endpoint =
-        'https://generativelanguage.googleapis.com/v1beta/models/' +
-        encodeURIComponent(model) +
-        ':generateContent';
-
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: systemPrompt }],
-          },
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text: userPrompt }],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.6,
-            maxOutputTokens: 2048,
-          },
-        }),
-      });
-
-      if (res.ok) {
-        geminiData = await res.json();
-        break;
-      }
-
-      lastStatus = res.status;
-      const errText = await res.text();
-      console.error(`Tutor Gemini error (${model}, ${res.status}):`, errText);
-
-      try {
-        const errJson = JSON.parse(errText);
-        lastReason = errJson?.error?.message || errText.slice(0, 180);
-      } catch {
-        lastReason = errText.slice(0, 180);
-      }
-
-      attempts.push(`${model}:${res.status}`);
-
-      if (res.status === 400 && lastReason.toLowerCase().includes('api key')) {
-        break;
-      }
-
-      if (res.status === 503 || res.status === 429) {
-        await new Promise((r) => setTimeout(r, 400));
-      }
-    }
-
-    if (!geminiData) {
+    if (!result.ok) {
       return NextResponse.json(
-        {
-          error: `Ошибка ИИ-тьютора (${lastStatus}) [${attempts.join(', ')}]: ${lastReason}`,
-        },
-        { status: 502 }
+        { error: result.error },
+        { status: result.httpStatus }
       );
     }
 
-    const reply = extractReplyText(geminiData);
-    if (!reply) {
+    if (!result.text) {
       return NextResponse.json(
         { error: 'Модель вернула пустой ответ. Попробуй ещё раз.' },
         { status: 502 }
       );
     }
 
-    return NextResponse.json({ reply, modeLabel: chosen.label });
+    return NextResponse.json({ reply: result.text, modeLabel: chosen.label });
   } catch (err) {
     console.error('api/tutor error:', err);
     return NextResponse.json(

@@ -1,13 +1,21 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { createClient } from '@/lib/supabase/client';
 import { playSound } from '@/lib/audio/sound';
 import LessonSlidesPlayer from './LessonSlidesPlayer';
-import SlideStudioPanel from './SlideStudioPanel';
-import MaterialPreviewModal from './MaterialPreviewModal';
+import MaterialPreviewModal, { isSafeHttpUrl } from './MaterialPreviewModal';
 import LiveLessonScenes, { detectScenePack } from './scenes/LiveLessonScenes';
 import type { Material, Topic } from '@/types/db';
+
+const SlideStudioPanel = dynamic(() => import('./SlideStudioPanel'), {
+  loading: () => (
+    <div className="rounded-3xl bg-violet-50/50 border border-violet-200 p-5 text-center text-xs font-bold text-violet-700">
+      Загружаем студию слайдов...
+    </div>
+  ),
+});
 
 interface Props {
   topic: Topic;
@@ -109,11 +117,18 @@ export default function TheoryTab({
   async function handleAddMaterial(e: React.FormEvent) {
     e.preventDefault();
     if (!title.trim()) return;
+
+    const trimmedUrl = url.trim();
+    if (!file && trimmedUrl && !isSafeHttpUrl(trimmedUrl)) {
+      alert('Укажите корректную ссылку, начинающуюся с https:// или http://');
+      return;
+    }
+
     setUploading(true);
 
     let storagePath: string | null = null;
     let fileName: string | null = null;
-    let finalUrl: string | null = url.trim() || null;
+    let finalUrl: string | null = trimmedUrl || null;
 
     if (file) {
       const safePath = buildMaterialStoragePath(topic.id, file.name);
@@ -310,6 +325,9 @@ export default function TheoryTab({
             <div className="space-y-2.5">
               {visibleMaterials.map((m) => {
                 const meta = KIND_META[m.kind] || KIND_META.link;
+                const safeUrl =
+                  m.url && isSafeHttpUrl(m.url) ? m.url.trim() : null;
+
                 return (
                   <div
                     key={m.id}
@@ -338,19 +356,19 @@ export default function TheoryTab({
                     {m.description && (
                       <p className="text-xs text-slate-500">{m.description}</p>
                     )}
-                    {m.url && (
+                    {safeUrl && (
                       <div className="flex flex-wrap items-center gap-1.5 pt-1">
                         <button
                           type="button"
                           onClick={() =>
-                            setPreviewItem({ title: m.title, url: m.url! })
+                            setPreviewItem({ title: m.title, url: safeUrl })
                           }
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition"
                         >
                           👁️ Смотреть здесь
                         </button>
                         <a
-                          href={m.url}
+                          href={safeUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold transition"

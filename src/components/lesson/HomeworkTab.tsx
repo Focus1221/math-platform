@@ -25,9 +25,16 @@ interface DraftGenTask {
   solution_hint: string;
 }
 
-interface ExamSession {
+interface ServerExamAttempt {
+  id: string;
+  started_at: string;
+  ends_at: string;
+  finished_at: string | null;
+}
+
+interface ClientExamSession {
   startedAt: number;
-  endsAt: number;
+  localEndsAt: number;
   finishedAt?: number;
 }
 
@@ -68,12 +75,27 @@ function formatCountdown(totalSeconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-function getDraftStorageKey(userId: string | undefined, topicId: string): string {
-  return `mathhub_hw_drafts_${userId || 'guest'}_${topicId}`;
+function toClientExamSession(
+  attempt: ServerExamAttempt,
+  serverNow: number
+): ClientExamSession {
+  const startedAt = new Date(attempt.started_at).getTime();
+  const endsAtMs = new Date(attempt.ends_at).getTime();
+  const safeServerNow = Number.isFinite(serverNow) ? serverNow : Date.now();
+  const remainingMs = Math.max(0, endsAtMs - safeServerNow);
+  const finishedAt = attempt.finished_at
+    ? new Date(attempt.finished_at).getTime()
+    : undefined;
+
+  return {
+    startedAt,
+    localEndsAt: Date.now() + remainingMs,
+    finishedAt,
+  };
 }
 
-function getExamStorageKey(userId: string | undefined, topicId: string): string {
-  return `mathhub_exam_session_${userId || 'guest'}_${topicId}`;
+function getDraftStorageKey(userId: string | undefined, topicId: string): string {
+  return `mathhub_hw_drafts_${userId || 'guest'}_${topicId}`;
 }
 
 function readLocalDrafts(storageKey: string): Record<string, string> {
@@ -103,39 +125,6 @@ function writeLocalDrafts(storageKey: string, drafts: Record<string, string>): v
     }
   } catch {
     // Игнорируем ограничения приватного режима или переполнение квоты
-  }
-}
-
-function readExamSession(storageKey: string): ExamSession | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(storageKey);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<ExamSession>;
-    if (
-      !parsed ||
-      typeof parsed.startedAt !== 'number' ||
-      typeof parsed.endsAt !== 'number'
-    ) {
-      return null;
-    }
-    return {
-      startedAt: parsed.startedAt,
-      endsAt: parsed.endsAt,
-      finishedAt:
-        typeof parsed.finishedAt === 'number' ? parsed.finishedAt : undefined,
-    };
-  } catch {
-    return null;
-  }
-}
-
-function writeExamSession(storageKey: string, session: ExamSession): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(storageKey, JSON.stringify(session));
-  } catch {
-    // Игнорируем ограничения приватного режима
   }
 }
 
@@ -191,13 +180,12 @@ export default function HomeworkTab({
   profile,
   onHomeworkSubmitted,
 }: Props) {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const profileId = profile?.id;
   const isTeacher = profile?.role === 'teacher';
   const draftStorageKey = getDraftStorageKey(profileId, topic.id);
-  const examStorageKey = getExamStorageKey(profileId, topic.id);
 
-  // Режим СОР/СОЧ с перемешиванием и таймером активен только для учеников
+  // Режим СОР/СОЧ с перемешиванием и серверным таймером активен только для учеников
   const isStudentExam = Boolean(topic.is_assessment && !canEdit && !isTeacher && profile);
   const examDurationMin = /соч/i.test(topic.title) ? 40 : 20;
   const examVariant = useMemo(() => {
@@ -213,12 +201,13 @@ export default function HomeworkTab({
   const [draftAnswers, setDraftAnswers] = useState<Record<string, string>>({});
   const [unsavedDrafts, setUnsavedDrafts] = useState<Record<string, string>>({});
   const [hints, setHints] = useState<Record<string, string>>({});
-  const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
+  const [busyTasks, setBusyTasks] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
 
-  // Состояние экзамена СОР / СОЧ
-  const [examSession, setExamSession] = useState<ExamSession | null>(null);
+  // Серверное состояние экзамена СОР / СОЧ
+  const [examSession, setExamSession] = useState<ClientExamSession | null>(null);
   const [remainingSec, setRemainingSec] = useState<number | null>(null);
+  const [startingExam, setStartingExam] = useState(false);
   const [submittingExam, setSubmittingExam] = useState(false);
   const [examAutoExpired, setExamAutoExpired] = useState(false);
 
@@ -257,6 +246,16 @@ export default function HomeworkTab({
     tasksRef.current = tasks;
   }, [tasks]);
 
+  const setTaskBusy = useCallback((taskId: string, isBusy: boolean) => {
+    setBusyTasks((prev) => {
+      if (isBusy) return { ...prev, [taskId]: true };
+      if (!prev[taskId]) return prev;
+      const next = { ...prev };
+      delete next[taskId];
+      return next;
+    });
+  }, []);
+
   // Перемешиваем задания и варианты тестов индивидуально для ученика на СОР/СОЧ
   const displayTasks = useMemo(() => {
     if (!isStudentExam || !profileId) return tasks;
@@ -280,6 +279,7 @@ export default function HomeworkTab({
       setAiDrafts([]);
       setAiError('');
       setExamAutoExpired(false);
+      setBusyTasks({});
 
       try {
         const { data: taskRows } = await supabase
@@ -290,6 +290,7 @@ export default function HomeworkTab({
 
         const loadedTasks = (taskRows as HomeworkTask[]) || [];
         if (cancelled) return;
+        tasksRef.current = loadedTasks;
         setTasks(loadedTasks);
         setHints({});
 
@@ -298,20 +299,30 @@ export default function HomeworkTab({
         const subMap: Record<string, Submission> = {};
         const mergedDrafts: Record<string, string> = {};
         const signedMap: Record<string, string> = {};
+        let resolvedSession: ClientExamSession | null = null;
 
         if (profileId && loadedTasks.length > 0) {
-          const { data: subRows } = await supabase
-            .from('submissions')
-            .select('*')
-            .eq('student_id', profileId)
-            .in(
-              'task_id',
-              loadedTasks.map((t) => t.id)
-            );
+          const [subResult, attemptResult] = await Promise.all([
+            supabase
+              .from('submissions')
+              .select('*')
+              .eq('student_id', profileId)
+              .in(
+                'task_id',
+                loadedTasks.map((t) => t.id)
+              ),
+            isStudentExam
+              ? fetch(`/api/exam/attempt?topicId=${encodeURIComponent(topic.id)}`, {
+                  cache: 'no-store',
+                })
+                  .then((r) => (r.ok ? r.json() : null))
+                  .catch(() => null)
+              : Promise.resolve(null),
+          ]);
 
           if (cancelled) return;
 
-          for (const sub of (subRows as Submission[]) || []) {
+          for (const sub of (subResult.data as Submission[]) || []) {
             subMap[sub.task_id] = sub;
             mergedDrafts[sub.task_id] = sub.answer_text || '';
             if (sub.photo_path) {
@@ -321,52 +332,31 @@ export default function HomeworkTab({
               if (signed?.signedUrl) signedMap[sub.task_id] = signed.signedUrl;
             }
           }
+
+          if (attemptResult?.attempt) {
+            resolvedSession = toClientExamSession(
+              attemptResult.attempt as ServerExamAttempt,
+              Number(attemptResult.serverNow)
+            );
+          }
         }
 
         const cleanedLocal: Record<string, string> = {};
-        for (const [taskId, localVal] of Object.entries(savedLocal)) {
-          if (!validTaskIds.has(taskId)) continue;
-          const serverVal = subMap[taskId]?.answer_text || '';
-          if (localVal !== serverVal) {
-            mergedDrafts[taskId] = localVal;
-            cleanedLocal[taskId] = localVal;
+        if (!resolvedSession?.finishedAt) {
+          for (const [taskId, localVal] of Object.entries(savedLocal)) {
+            if (!validTaskIds.has(taskId)) continue;
+            const serverVal = subMap[taskId]?.answer_text || '';
+            if (localVal !== serverVal) {
+              mergedDrafts[taskId] = localVal;
+              cleanedLocal[taskId] = localVal;
+            }
           }
         }
         writeLocalDrafts(draftStorageKey, cleanedLocal);
 
-        // Определяем статус экзамена СОР / СОЧ без досрочной блокировки после фото
-        let resolvedSession: ExamSession | null = null;
-        if (isStudentExam && loadedTasks.length > 0) {
-          const savedSession = readExamSession(examStorageKey);
-          const hasAutoChecked = loadedTasks.some(
-            (t) => t.type !== 'open' && subMap[t.id]?.status === 'checked'
-          );
-          const hasGraded = loadedTasks.some(
-            (t) => subMap[t.id]?.status === 'graded'
-          );
-          const allHaveSubs = loadedTasks.every((t) => Boolean(subMap[t.id]));
-          const hasActiveLocalSession = Boolean(
-            savedSession &&
-              !savedSession.finishedAt &&
-              savedSession.endsAt > Date.now()
-          );
-
-          if (
-            hasAutoChecked ||
-            hasGraded ||
-            (allHaveSubs && !hasActiveLocalSession)
-          ) {
-            const now = Date.now();
-            resolvedSession = savedSession
-              ? { ...savedSession, finishedAt: savedSession.finishedAt || now }
-              : { startedAt: now, endsAt: now, finishedAt: now };
-            writeExamSession(examStorageKey, resolvedSession);
-          } else if (savedSession) {
-            resolvedSession = savedSession;
-          }
-        }
-
         if (!cancelled) {
+          submissionsRef.current = subMap;
+          draftAnswersRef.current = mergedDrafts;
           setSubmissions(subMap);
           setDraftAnswers(mergedDrafts);
           setUnsavedDrafts(cleanedLocal);
@@ -374,7 +364,10 @@ export default function HomeworkTab({
           setExamSession(resolvedSession);
           if (resolvedSession && !resolvedSession.finishedAt) {
             setRemainingSec(
-              Math.max(0, Math.ceil((resolvedSession.endsAt - Date.now()) / 1000))
+              Math.max(
+                0,
+                Math.ceil((resolvedSession.localEndsAt - Date.now()) / 1000)
+              )
             );
           } else {
             setRemainingSec(null);
@@ -391,7 +384,7 @@ export default function HomeworkTab({
     return () => {
       cancelled = true;
     };
-  }, [topic.id, profileId, draftStorageKey, examStorageKey, isStudentExam]);
+  }, [supabase, topic.id, profileId, draftStorageKey, isStudentExam]);
 
   const examStarted = Boolean(examSession);
   const examFinished = Boolean(examSession?.finishedAt);
@@ -399,16 +392,39 @@ export default function HomeworkTab({
   const examNotStarted = isStudentExam && tasks.length > 0 && !examStarted;
   const examLocked = isStudentExam && examFinished;
 
-  function handleStartExam() {
+  async function handleStartExam() {
+    if (startingExam) return;
+    setStartingExam(true);
     playSound('click');
-    const now = Date.now();
-    const session: ExamSession = {
-      startedAt: now,
-      endsAt: now + examDurationMin * 60 * 1000,
-    };
-    writeExamSession(examStorageKey, session);
-    setExamSession(session);
-    setRemainingSec(examDurationMin * 60);
+
+    try {
+      const res = await fetch('/api/exam/attempt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topicId: topic.id, action: 'start' }),
+      });
+      const data = await res.json();
+
+      if (!res.ok || !data.attempt) {
+        alert(data.error || 'Не удалось запустить СОР / СОЧ.');
+        return;
+      }
+
+      const session = toClientExamSession(
+        data.attempt as ServerExamAttempt,
+        Number(data.serverNow)
+      );
+      setExamSession(session);
+      setRemainingSec(
+        session.finishedAt
+          ? 0
+          : Math.max(0, Math.ceil((session.localEndsAt - Date.now()) / 1000))
+      );
+    } catch {
+      alert('Сетевая ошибка при запуске СОР / СОЧ. Попробуй ещё раз.');
+    } finally {
+      setStartingExam(false);
+    }
   }
 
   const finishExam = useCallback(
@@ -438,50 +454,47 @@ export default function HomeworkTab({
       setSubmittingExam(true);
       if (autoByTimer) setExamAutoExpired(true);
 
-      const nextSubmissions: Record<string, Submission> = { ...currentSubs };
-
       try {
-        for (const t of currentTasks) {
-          const answerText = (currentDrafts[t.id] || '').trim();
-          const existingSub = nextSubmissions[t.id];
+        const res = await fetch('/api/exam/attempt', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            topicId: topic.id,
+            action: 'finish',
+            answers: currentDrafts,
+          }),
+        });
+        const data = await res.json();
 
-          // Для открытых задач отправляем, только если есть текст (фото уже сохранено при загрузке)
-          if (t.type === 'open') {
-            if (!answerText && !existingSub?.photo_path) continue;
-            if (existingSub && (existingSub.answer_text || '').trim() === answerText) {
-              continue;
-            }
-          }
-
-          const res = await fetch('/api/homework/check', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              taskId: t.id,
-              answerText,
-            }),
-          });
-
-          if (res.ok) {
-            const data = await res.json();
-            if (data.submission) {
-              nextSubmissions[t.id] = data.submission as Submission;
-            }
-          }
+        if (!res.ok || !data.attempt) {
+          finishLockRef.current = false;
+          alert(
+            data.error ||
+              'Не удалось завершить сдачу. Попробуй нажать «Сдать» ещё раз.'
+          );
+          return;
         }
 
+        const nextSubmissions: Record<string, Submission> = { ...currentSubs };
+        const nextDrafts: Record<string, string> = { ...currentDrafts };
+
+        for (const sub of (data.submissions as Submission[] | undefined) || []) {
+          nextSubmissions[sub.task_id] = sub;
+          nextDrafts[sub.task_id] = sub.answer_text || '';
+        }
+
+        submissionsRef.current = nextSubmissions;
+        draftAnswersRef.current = nextDrafts;
         setSubmissions(nextSubmissions);
+        setDraftAnswers(nextDrafts);
         setUnsavedDrafts({});
         writeLocalDrafts(draftStorageKey, {});
 
-        const now = Date.now();
-        setExamSession((prev) => {
-          const doneSession: ExamSession = prev
-            ? { ...prev, finishedAt: now }
-            : { startedAt: now, endsAt: now, finishedAt: now };
-          writeExamSession(examStorageKey, doneSession);
-          return doneSession;
-        });
+        const closedSession = toClientExamSession(
+          data.attempt as ServerExamAttempt,
+          Number(data.serverNow)
+        );
+        setExamSession(closedSession);
         setRemainingSec(0);
 
         playSound('celebrate');
@@ -489,12 +502,14 @@ export default function HomeworkTab({
       } catch (err) {
         console.error('finishExam error:', err);
         finishLockRef.current = false;
-        alert('Не удалось завершить сдачу из-за ошибки сети. Попробуй нажать «Сдать» ещё раз.');
+        alert(
+          'Не удалось завершить сдачу из-за ошибки сети. Попробуй нажать «Сдать» ещё раз.'
+        );
       } finally {
         setSubmittingExam(false);
       }
     },
-    [profileId, draftStorageKey, examStorageKey, onHomeworkSubmitted]
+    [profileId, topic.id, draftStorageKey, onHomeworkSubmitted]
   );
 
   // Живой отсчёт таймера СОР / СОЧ + автоотправка по истечении времени
@@ -502,7 +517,10 @@ export default function HomeworkTab({
     if (!examActive || !examSession) return;
 
     const tick = () => {
-      const left = Math.max(0, Math.ceil((examSession.endsAt - Date.now()) / 1000));
+      const left = Math.max(
+        0,
+        Math.ceil((examSession.localEndsAt - Date.now()) / 1000)
+      );
       setRemainingSec(left);
       if (left <= 0) {
         void finishExam(true);
@@ -518,7 +536,7 @@ export default function HomeworkTab({
     if (examLocked) return;
     setDraftAnswers((prev) => ({ ...prev, [taskId]: nextValue }));
     setUnsavedDrafts((prev) => {
-      const serverVal = submissions[taskId]?.answer_text || '';
+      const serverVal = submissionsRef.current[taskId]?.answer_text || '';
       const next = { ...prev };
       if (nextValue === serverVal) {
         delete next[taskId];
@@ -547,7 +565,7 @@ export default function HomeworkTab({
     }
     if (examLocked) return;
 
-    setBusyTaskId(taskId);
+    setTaskBusy(taskId, true);
     try {
       const res = await fetch('/api/homework/check', {
         method: 'POST',
@@ -568,16 +586,21 @@ export default function HomeworkTab({
         playSound('success');
       }
 
-      const nextSubmissions = { ...submissions, [taskId]: sub };
-      setSubmissions(nextSubmissions);
+      const nextSubmissions: Record<string, Submission> = {
+        ...submissionsRef.current,
+        [taskId]: sub,
+      };
+      submissionsRef.current = nextSubmissions;
+      setSubmissions((prev) => ({ ...prev, [taskId]: sub }));
       setDraftAnswers((prev) => ({ ...prev, [taskId]: sub.answer_text || '' }));
       clearLocalDraft(taskId);
 
       // В обычном ДЗ зажигаем звезду, когда все задания урока выполнены
       if (!isStudentExam) {
+        const currentTasks = tasksRef.current;
         const allCompleted =
-          tasks.length > 0 &&
-          tasks.every((t) => {
+          currentTasks.length > 0 &&
+          currentTasks.every((t) => {
             const s = nextSubmissions[t.id];
             if (!s) return false;
             return t.type === 'open' ? true : Boolean(s.is_correct);
@@ -597,7 +620,7 @@ export default function HomeworkTab({
         });
       }
     } finally {
-      setBusyTaskId(null);
+      setTaskBusy(taskId, false);
     }
   }
 
@@ -608,12 +631,12 @@ export default function HomeworkTab({
     }
     if (examLocked) return;
 
-    setBusyTaskId(taskId);
+    setTaskBusy(taskId, true);
     const preparedFile = await compressImageFile(file);
 
     if (preparedFile.size > 5 * 1024 * 1024) {
       alert('Фото всё ещё слишком большое (макс. 5 МБ).');
-      setBusyTaskId(null);
+      setTaskBusy(taskId, false);
       return;
     }
 
@@ -626,7 +649,7 @@ export default function HomeworkTab({
 
     if (upErr) {
       alert('Ошибка загрузки фото: ' + upErr.message);
-      setBusyTaskId(null);
+      setTaskBusy(taskId, false);
       return;
     }
 
@@ -637,7 +660,7 @@ export default function HomeworkTab({
       setPhotoUrls((prev) => ({ ...prev, [taskId]: signed.signedUrl }));
     }
 
-    await submitAnswer(taskId, draftAnswers[taskId] || '', path);
+    await submitAnswer(taskId, draftAnswersRef.current[taskId] || '', path);
   }
 
   async function handleCreateTask(e: React.FormEvent) {
@@ -818,8 +841,8 @@ export default function HomeworkTab({
         <div className="rounded-3xl bg-amber-50 border-2 border-amber-300 px-5 py-3.5 text-xs sm:text-sm font-semibold text-amber-950 flex flex-wrap items-center justify-between gap-2">
           <div>
             🛡️ <strong>Защита СОР / СОЧ активна для учеников:</strong> индивидуальное
-            перемешивание заданий и вариантов, таймер <strong>{examDurationMin} мин</strong>,
-            единая сдача без подбора и отключённый Сократ.
+            перемешивание заданий и вариантов, серверный таймер{' '}
+            <strong>{examDurationMin} мин</strong>, единая сдача без подбора и отключённый Сократ.
           </div>
           <span className="px-2.5 py-1 rounded-xl bg-white border border-amber-200 text-xs font-extrabold text-amber-800">
             Просмотр учителя
@@ -924,8 +947,8 @@ export default function HomeworkTab({
               Готов(а) начать проверочную работу?
             </h3>
             <p className="text-xs sm:text-sm text-slate-600 max-w-lg mx-auto leading-relaxed">
-              После нажатия кнопки запустится таймер. Ответы сохраняются автоматически,
-              а итоговый результат появится сразу после сдачи работы.
+              После нажатия кнопки запустится серверный таймер. Ответы сохраняются
+              автоматически, а итоговый результат появится сразу после сдачи работы.
             </p>
           </div>
 
@@ -953,10 +976,11 @@ export default function HomeworkTab({
           <div className="pt-1">
             <button
               type="button"
-              onClick={handleStartExam}
-              className="btn-tactile px-7 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 text-white text-sm sm:text-base font-extrabold shadow-xs"
+              disabled={startingExam}
+              onClick={() => void handleStartExam()}
+              className="btn-tactile px-7 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 disabled:opacity-60 text-white text-sm sm:text-base font-extrabold shadow-xs"
             >
-              🚀 Начать СОР / СОЧ
+              {startingExam ? 'Запускаем таймер...' : '🚀 Начать СОР / СОЧ'}
             </button>
           </div>
         </div>
@@ -977,7 +1001,7 @@ export default function HomeworkTab({
           {displayTasks.map((hw, idx) => {
             const sub = submissions[hw.id];
             const diff = DIFF_META[hw.difficulty] || DIFF_META.standard;
-            const busy = busyTaskId === hw.id || submittingExam;
+            const busy = Boolean(busyTasks[hw.id]) || submittingExam;
             const hasLocalDraft = hw.id in unsavedDrafts;
             const typeLabel =
               hw.type === 'test'
@@ -1096,7 +1120,7 @@ export default function HomeworkTab({
                       examMode={examActive || examLocked}
                       disabled={examLocked}
                       onChange={(next) => handleDraftChange(hw.id, next)}
-                      onSubmit={() => submitAnswer(hw.id, draftAnswers[hw.id] || '')}
+                      onSubmit={() => submitAnswer(hw.id, draftAnswersRef.current[hw.id] || '')}
                     />
 
                     {!examActive && sub?.status === 'checked' && (
@@ -1154,7 +1178,7 @@ export default function HomeworkTab({
                           <button
                             type="button"
                             disabled={busy}
-                            onClick={() => submitAnswer(hw.id, draftAnswers[hw.id] || '')}
+                            onClick={() => submitAnswer(hw.id, draftAnswersRef.current[hw.id] || '')}
                             className="btn-tactile px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 border-emerald-800 disabled:opacity-60 text-white text-xs sm:text-sm font-bold transition"
                           >
                             {sub ? 'Обновить решение' : 'Отправить учителю'}

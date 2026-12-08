@@ -1,16 +1,15 @@
 import { NextResponse } from 'next/server';
-import { createServerSupabase } from '@/lib/supabase/server';
-import { createAdminSupabase } from '@/lib/supabase/admin';
+import {
+  canTeacherManageStudent,
+  requireTeacher,
+} from '@/lib/auth/teacherAccess';
+import {
+  callGemini,
+  extractJsonValues,
+  type GeminiPart,
+} from '@/lib/ai/gemini';
 
 export const maxDuration = 60;
-
-const MODELS = [
-  'gemini-4-hydrogen',
-  'gemini-3.8-flash',
-  'gemini-3.6-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
-];
 
 const REVIEW_SCHEMA = {
   type: 'OBJECT',
@@ -33,15 +32,6 @@ const REVIEW_SCHEMA = {
   ],
 };
 
-interface GeminiPart {
-  text?: string;
-  thought?: boolean;
-  inlineData?: {
-    mimeType: string;
-    data: string;
-  };
-}
-
 interface AiReviewResult {
   transcribed_solution: string;
   verdict: 'correct' | 'partial' | 'incorrect' | 'unreadable';
@@ -59,46 +49,13 @@ function inferMimeType(path: string, blobType?: string): string {
   return 'image/jpeg';
 }
 
-function extractAnswerText(data: {
-  candidates?: { content?: { parts?: GeminiPart[] } }[];
-}): string {
-  const parts = data?.candidates?.[0]?.content?.parts || [];
-  const finalParts = parts.filter(
-    (p) => !p.thought && typeof p.text === 'string' && p.text.trim().length > 0
-  );
-  if (finalParts.length > 0) {
-    return finalParts.map((p) => p.text).join('\n');
-  }
-  return parts[parts.length - 1]?.text || '';
-}
-
 function parseReviewJson(rawText: string, maxPoints: number): AiReviewResult | null {
-  const cleaned = rawText
-    .replace(/```json/gi, '')
-    .replace(/```/g, '')
-    .trim();
-
-  let parsed: unknown = null;
-  try {
-    parsed = JSON.parse(cleaned);
-  } catch {
-    const start = cleaned.indexOf('{');
-    const end = cleaned.lastIndexOf('}');
-    if (start !== -1 && end > start) {
-      const slice = cleaned.slice(start, end + 1);
-      try {
-        parsed = JSON.parse(slice);
-      } catch {
-        try {
-          parsed = JSON.parse(slice.replace(/\\(?!["\\/bfnrtu])/g, '\\\\'));
-        } catch {
-          parsed = null;
-        }
-      }
-    }
-  }
-
+  const values = extractJsonValues(rawText);
+  const parsed = values.find(
+    (v) => v && typeof v === 'object' && !Array.isArray(v)
+  );
   if (!parsed || typeof parsed !== 'object') return null;
+
   const obj = parsed as Record<string, unknown>;
 
   const rawVerdict = String(obj.verdict || 'partial');
@@ -126,34 +83,9 @@ function parseReviewJson(rawText: string, maxPoints: number): AiReviewResult | n
 
 export async function POST(request: Request) {
   try {
-    const supabase = await createServerSupabase();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: 'Нужен вход в аккаунт' }, { status: 401 });
-    }
-
-    const admin = createAdminSupabase();
-    const { data: me } = await admin
-      .from('profiles')
-      .select('role')
-      .eq('id', user.id)
-      .single();
-
-    if (me?.role !== 'teacher') {
+    const ctx = await requireTeacher();
+    if (!ctx) {
       return NextResponse.json({ error: 'Доступ только для учителя' }, { status: 403 });
-    }
-
-    const apiKey = (process.env.GEMINI_API_KEY || '')
-      .trim()
-      .replace(/^["']|["']$/g, '');
-    if (!apiKey) {
-      return NextResponse.json(
-        { error: 'Не задан ключ GEMINI_API_KEY в переменных окружения.' },
-        { status: 500 }
-      );
     }
 
     const body = await request.json();
@@ -162,14 +94,26 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Не указан ID работы' }, { status: 400 });
     }
 
-    const { data: submission, error: subErr } = await admin
+    const { data: submission, error: subErr } = await ctx.admin
       .from('submissions')
-      .select('id, task_id, answer_text, photo_path')
+      .select('id, task_id, student_id, answer_text, photo_path')
       .eq('id', submissionId)
       .single();
 
     if (subErr || !submission) {
       return NextResponse.json({ error: 'Работа ученика не найдена' }, { status: 404 });
+    }
+
+    const student = await canTeacherManageStudent(
+      ctx.admin,
+      ctx.userId,
+      String(submission.student_id)
+    );
+    if (!student) {
+      return NextResponse.json(
+        { error: 'Нет доступа к работе этого ученика' },
+        { status: 403 }
+      );
     }
 
     const hasText = Boolean(submission.answer_text && submission.answer_text.trim());
@@ -183,12 +127,12 @@ export async function POST(request: Request) {
     }
 
     const [{ data: task }, { data: answerKey }] = await Promise.all([
-      admin
+      ctx.admin
         .from('homework_tasks')
         .select('id, topic_id, question_md, points')
         .eq('id', submission.task_id)
         .single(),
-      admin
+      ctx.admin
         .from('homework_answer_keys')
         .select('correct_answer, solution_hint')
         .eq('task_id', submission.task_id)
@@ -199,7 +143,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Задание не найдено' }, { status: 404 });
     }
 
-    const { data: topic } = await admin
+    const { data: topic } = await ctx.admin
       .from('topics')
       .select('title, section')
       .eq('id', task.topic_id)
@@ -209,9 +153,8 @@ export async function POST(request: Request) {
 
     const parts: GeminiPart[] = [];
 
-    // Скачиваем фото из приватного бакета student-submissions и прикладываем к запросу
     if (submission.photo_path) {
-      const { data: fileBlob, error: dlErr } = await admin.storage
+      const { data: fileBlob, error: dlErr } = await ctx.admin.storage
         .from('student-submissions')
         .download(submission.photo_path);
 
@@ -259,74 +202,23 @@ ${answerKey?.solution_hint ? `Подсказка / критерий: "${answerKe
 
     parts.push({ text: prompt });
 
-    let geminiData: {
-      candidates?: { content?: { parts?: GeminiPart[] } }[];
-    } | null = null;
-    let lastStatus = 502;
-    let lastReason = 'Нет ответа от Gemini';
-    const attempts: string[] = [];
+    const result = await callGemini({
+      parts,
+      temperature: 0.2,
+      maxOutputTokens: 2048,
+      responseMimeType: 'application/json',
+      responseSchema: REVIEW_SCHEMA,
+      logLabel: 'Gemini Vision',
+    });
 
-    for (const model of MODELS) {
-      const endpoint =
-        'https://generativelanguage.googleapis.com/v1beta/models/' +
-        encodeURIComponent(model) +
-        ':generateContent';
-
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts }],
-          generationConfig: {
-            temperature: 0.2,
-            maxOutputTokens: 2048,
-            responseMimeType: 'application/json',
-            responseSchema: REVIEW_SCHEMA,
-          },
-        }),
-      });
-
-      if (res.ok) {
-        geminiData = await res.json();
-        break;
-      }
-
-      lastStatus = res.status;
-      const errText = await res.text();
-      console.error(`Gemini ai-review error (${model}, ${res.status}):`, errText);
-
-      try {
-        const errJson = JSON.parse(errText);
-        lastReason = errJson?.error?.message || errText.slice(0, 200);
-      } catch {
-        lastReason = errText.slice(0, 200);
-      }
-
-      attempts.push(`${model}:${res.status}`);
-
-      if (res.status === 400 && lastReason.toLowerCase().includes('api key')) {
-        break;
-      }
-
-      if (res.status === 503 || res.status === 429) {
-        await new Promise((r) => setTimeout(r, 400));
-      }
-    }
-
-    if (!geminiData) {
+    if (!result.ok) {
       return NextResponse.json(
-        {
-          error: `Ошибка Gemini Vision (${lastStatus}) [${attempts.join(', ')}]: ${lastReason}`,
-        },
-        { status: 502 }
+        { error: result.error },
+        { status: result.httpStatus }
       );
     }
 
-    const rawText = extractAnswerText(geminiData);
-    const review = parseReviewJson(rawText, maxPoints);
+    const review = parseReviewJson(result.text, maxPoints);
 
     if (!review) {
       return NextResponse.json(

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createServerSupabase } from '@/lib/supabase/server';
 import { createAdminSupabase } from '@/lib/supabase/admin';
+import { callGemini, extractJsonValues } from '@/lib/ai/gemini';
 
 export const maxDuration = 60;
 
@@ -13,14 +14,6 @@ interface DraftGenTask {
   correct_answer: string;
   solution_hint: string;
 }
-
-const MODELS = [
-  'gemini-4-hydrogen',
-  'gemini-3.8-flash',
-  'gemini-3.6-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
-];
 
 const HOMEWORK_SCHEMA = {
   type: 'OBJECT',
@@ -52,105 +45,6 @@ const HOMEWORK_SCHEMA = {
   },
   required: ['tasks'],
 };
-
-interface GeminiPart {
-  text?: string;
-  thought?: boolean;
-}
-
-function extractAnswerText(data: {
-  candidates?: { content?: { parts?: GeminiPart[] } }[];
-}): string {
-  const parts = data?.candidates?.[0]?.content?.parts || [];
-  const finalParts = parts.filter(
-    (p) => !p.thought && typeof p.text === 'string' && p.text.trim().length > 0
-  );
-  if (finalParts.length > 0) {
-    return finalParts.map((p) => p.text).join('\n');
-  }
-  return parts[parts.length - 1]?.text || '';
-}
-
-function tryParseJson(chunk: string): unknown | null {
-  try {
-    return JSON.parse(chunk);
-  } catch {
-    try {
-      const repaired = chunk.replace(/\\(?!["\\/bfnrtu])/g, '\\\\');
-      return JSON.parse(repaired);
-    } catch {
-      return null;
-    }
-  }
-}
-
-function extractJsonValues(rawText: string): unknown[] {
-  const cleaned = rawText
-    .replace(/```json/gi, '')
-    .replace(/```/g, '')
-    .trim();
-
-  const direct = tryParseJson(cleaned);
-  if (direct !== null) return [direct];
-
-  const values: unknown[] = [];
-  let i = 0;
-
-  while (i < cleaned.length) {
-    const ch = cleaned[i];
-    if (ch !== '{' && ch !== '[') {
-      i++;
-      continue;
-    }
-
-    const openChar = ch;
-    const closeChar = ch === '{' ? '}' : ']';
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-    let end = -1;
-
-    for (let j = i; j < cleaned.length; j++) {
-      const c = cleaned[j];
-      if (inString) {
-        if (escaped) {
-          escaped = false;
-        } else if (c === '\\') {
-          escaped = true;
-        } else if (c === '"') {
-          inString = false;
-        }
-        continue;
-      }
-
-      if (c === '"') {
-        inString = true;
-      } else if (c === openChar) {
-        depth++;
-      } else if (c === closeChar) {
-        depth--;
-        if (depth === 0) {
-          end = j;
-          break;
-        }
-      }
-    }
-
-    if (end !== -1) {
-      const slice = cleaned.slice(i, end + 1);
-      const parsed = tryParseJson(slice);
-      if (parsed !== null) {
-        values.push(parsed);
-        i = end + 1;
-        continue;
-      }
-    }
-
-    i++;
-  }
-
-  return values;
-}
 
 function collectRawTasks(values: unknown[]): unknown[] {
   const list: unknown[] = [];
@@ -256,16 +150,6 @@ export async function POST(request: Request) {
       );
     }
 
-    const apiKey = (process.env.GEMINI_API_KEY || '')
-      .trim()
-      .replace(/^["']|["']$/g, '');
-    if (!apiKey) {
-      return NextResponse.json(
-        { error: 'Не задан ключ GEMINI_API_KEY в переменных окружения.' },
-        { status: 500 }
-      );
-    }
-
     const body = await request.json();
     const topicId = String(body.topicId || '').trim();
     const count = Number(body.count) === 5 ? 5 : 3;
@@ -316,74 +200,23 @@ ${
 - В "solution_hint" напиши короткую наводящую подсказку на случай ошибки.
 - Обязательно перепроверь арифметику каждого задания!`;
 
-    let geminiData: {
-      candidates?: { content?: { parts?: GeminiPart[] } }[];
-    } | null = null;
-    let lastStatus = 502;
-    let lastReason = 'Нет ответа от Gemini';
-    const attempts: string[] = [];
+    const result = await callGemini({
+      parts: [{ text: prompt }],
+      temperature: 0.6,
+      maxOutputTokens: 4096,
+      responseMimeType: 'application/json',
+      responseSchema: HOMEWORK_SCHEMA,
+      logLabel: 'Gemini homework',
+    });
 
-    for (const model of MODELS) {
-      const endpoint =
-        'https://generativelanguage.googleapis.com/v1beta/models/' +
-        encodeURIComponent(model) +
-        ':generateContent';
-
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.6,
-            maxOutputTokens: 4096,
-            responseMimeType: 'application/json',
-            responseSchema: HOMEWORK_SCHEMA,
-          },
-        }),
-      });
-
-      if (res.ok) {
-        geminiData = await res.json();
-        break;
-      }
-
-      lastStatus = res.status;
-      const errText = await res.text();
-      console.error(`Gemini homework error (${model}, ${res.status}):`, errText);
-
-      try {
-        const errJson = JSON.parse(errText);
-        lastReason = errJson?.error?.message || errText.slice(0, 200);
-      } catch {
-        lastReason = errText.slice(0, 200);
-      }
-
-      attempts.push(`${model}:${res.status}`);
-
-      if (res.status === 400 && lastReason.toLowerCase().includes('api key')) {
-        break;
-      }
-
-      if (res.status === 503 || res.status === 429) {
-        await new Promise((r) => setTimeout(r, 400));
-      }
-    }
-
-    if (!geminiData) {
+    if (!result.ok) {
       return NextResponse.json(
-        {
-          error: `Ошибка Gemini (${lastStatus}) [${attempts.join(', ')}]: ${lastReason}`,
-        },
-        { status: 502 }
+        { error: result.error },
+        { status: result.httpStatus }
       );
     }
 
-    const rawText = extractAnswerText(geminiData);
-    const jsonValues = extractJsonValues(rawText);
+    const jsonValues = extractJsonValues(result.text);
     const tasks = sanitizeTasks(collectRawTasks(jsonValues));
 
     if (tasks.length === 0) {

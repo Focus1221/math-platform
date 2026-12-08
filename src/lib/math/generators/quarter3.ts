@@ -232,7 +232,9 @@ function genDecIntro(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
     const whole = rng.int(0, 9);
     const isHundredths = rng.int(0, 1) === 1;
     const den = isHundredths ? 100 : 10;
-    const num = isHundredths ? rng.int(1, 99) : rng.int(1, 9);
+    const num = isHundredths
+      ? rng.int(0, 9) * 10 + rng.int(1, 9)
+      : rng.int(1, 9);
     const val = whole + num / den;
     const ans = fmtDec(val);
     const fracStr = whole === 0 ? `\\frac{${num}}{${den}}` : `${whole}\\frac{${num}}{${den}}`;
@@ -526,10 +528,14 @@ function genDecRayCmp(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
    ============================================================================ */
 function genDecAddSub(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   if (diff === 'base') {
-    const aInt = rng.int(15, 95);
-    const bInt = rng.int(11, 75);
+    const aInt = rng.int(1, 8) * 10 + rng.int(1, 9);
+    const bInt = rng.int(1, 6) * 10 + rng.int(1, 9);
     const isAdd = rng.int(0, 1) === 0;
-    const [big, small] = aInt >= bInt ? [aInt, bInt] : [bInt, aInt];
+    let big = aInt;
+    let small = bInt;
+    if (!isAdd && big === small) big += 10;
+    if (big < small) [big, small] = [small, big];
+
     const resInt = isAdd ? aInt + bInt : big - small;
     const xStr = fmtDec((isAdd ? aInt : big) / 10);
     const yStr = fmtDec((isAdd ? bInt : small) / 10);
@@ -550,16 +556,18 @@ function genDecAddSub(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   }
 
   if (diff === 'standard') {
-    // Разное число знаков после запятой
+    // Гарантированно разное число знаков после запятой: 1 знак (a10) и 2 знака (b100)
     const isAdd = rng.int(0, 1) === 0;
-    const a10 = rng.int(25, 89); // 2,5 .. 8,9
-    const b100 = rng.int(112, 498); // 1,12 .. 4,98
+    const a10 = isAdd
+      ? rng.int(2, 8) * 10 + rng.int(1, 9)
+      : rng.int(5, 8) * 10 + rng.int(1, 9);
+    const b100 = rng.int(1, 4) * 100 + rng.int(0, 9) * 10 + rng.int(1, 9);
     const a100 = a10 * 10;
+    const aStr = fmtDec(a10 / 10);
+    const bStr = fmtDec(b100 / 100);
 
     if (isAdd) {
       const res = a100 + b100;
-      const aStr = fmtDec(a10 / 10);
-      const bStr = fmtDec(b100 / 100);
       const ans = fmtDec(res / 100);
       return {
         signature: `q3-das-s-add-${a10}-${b100}`,
@@ -568,7 +576,7 @@ function genDecAddSub(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
         answer: ans,
         acceptedAnswers: decAccepted(res / 100),
         placeholder: 'Ответ...',
-        hint: `Допиши ноль: $${aStr} = ${aStr}0$, затем сложи запятую под запятой.`,
+        hint: `Допиши ноль справа: $${aStr} = ${aStr}0$, затем сложи запятую под запятой.`,
         steps: [
           `Уравниваем знаки: $${aStr}0 + ${bStr}$.`,
           `Складываем поразрядно → **$${ans}$**.`,
@@ -577,27 +585,28 @@ function genDecAddSub(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
       };
     }
 
-    const big100 = Math.max(a100, b100 + 50);
-    const bigStr = fmtDec(big100 / 100);
-    const smallStr = fmtDec(b100 / 100);
-    const res = big100 - b100;
+    const res = a100 - b100;
     const ans = fmtDec(res / 100);
     return {
-      signature: `q3-das-s-sub-${big100}-${b100}`,
+      signature: `q3-das-s-sub-${a100}-${b100}`,
       kind: 'input',
-      prompt: `Найди разность: $$${bigStr} - ${smallStr}$$`,
+      prompt: `Найди разность (не забудь дописать ноль справа!): $$${aStr} - ${bStr}$$`,
       answer: ans,
       acceptedAnswers: decAccepted(res / 100),
       placeholder: 'Ответ...',
-      hint: 'Запиши запятую под запятой и при необходимости допиши ноль справа у уменьшаемого.',
-      steps: [`Вычитаем поразрядно: $${bigStr} - ${smallStr} = ${ans}$.`],
+      hint: `Запиши запятую под запятой и допиши ноль справа у уменьшаемого: $${aStr} = ${aStr}0$.`,
+      steps: [
+        `Уравниваем знаки: $${aStr}0 - ${bStr}$.`,
+        `Вычитаем поразрядно → **$${ans}$**.`,
+      ],
       skillLabel: 'Уравнивание разрядов (−)',
     };
   }
 
-  // pro: вычитание из целого числа
+  // pro: вычитание из целого числа (у вычитаемого всегда 2 знака после запятой)
   const nat = rng.int(5, 20);
-  const sub100 = rng.int(115, (nat - 1) * 100 - 15);
+  const subWhole = rng.int(1, nat - 2);
+  const sub100 = subWhole * 100 + rng.int(0, 9) * 10 + rng.int(1, 9);
   const res100 = nat * 100 - sub100;
   const subStr = fmtDec(sub100 / 100);
   const ans = fmtDec(res100 / 100);
@@ -623,7 +632,7 @@ function genDecAddSub(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
    ============================================================================ */
 function genDecMulNat(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   if (diff === 'base') {
-    const a10 = rng.int(12, 68);
+    const a10 = rng.int(1, 6) * 10 + rng.int(1, 9);
     const k = rng.int(2, 8);
     const prod = a10 * k;
     const aStr = fmtDec(a10 / 10);
@@ -646,7 +655,7 @@ function genDecMulNat(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   }
 
   if (diff === 'standard') {
-    const a100 = rng.int(115, 485);
+    const a100 = rng.int(1, 4) * 100 + rng.int(0, 9) * 10 + rng.int(1, 9);
     const k = rng.int(3, 9);
     const prod = a100 * k;
     const aStr = fmtDec(a100 / 100);
@@ -668,7 +677,7 @@ function genDecMulNat(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
     };
   }
 
-  // pro: периметр квадрата или равностороннего треугольника
+  // pro: периметр квадрата или правильного многоугольника
   const sides = rng.pick([3, 4, 5, 6]);
   const shapeName =
     sides === 3
@@ -678,7 +687,7 @@ function genDecMulNat(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
         : sides === 5
           ? 'правильного пятиугольника'
           : 'правильного шестиугольника';
-  const side100 = rng.int(125, 675);
+  const side100 = rng.int(1, 6) * 100 + rng.int(0, 9) * 10 + rng.int(1, 9);
   const perim100 = side100 * sides;
   const sideStr = fmtDec(side100 / 100);
   const ans = fmtDec(perim100 / 100);
@@ -704,7 +713,7 @@ function genDecMulNat(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
    ============================================================================ */
 function genDecMulDec(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   if (diff === 'base') {
-    const a10 = rng.int(11, 45);
+    const a10 = rng.int(1, 4) * 10 + rng.int(1, 9);
     const b10 = rng.int(2, 9);
     const prod = a10 * b10;
     const aStr = fmtDec(a10 / 10);
@@ -728,9 +737,9 @@ function genDecMulDec(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   }
 
   if (diff === 'standard') {
-    // С нулями впереди (ловушка!)
+    // С нулями впереди (ловушка!) — оба множителя гарантированно с нужным числом знаков
     const a10 = rng.int(2, 9);
-    const b100 = rng.int(3, 19);
+    const b100 = rng.pick([3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
     const prod = a10 * b100;
     const aStr = fmtDec(a10 / 10);
     const bStr = fmtDec(b100 / 100);
@@ -753,8 +762,8 @@ function genDecMulDec(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   }
 
   // pro: площадь прямоугольника
-  const a10 = rng.int(14, 56);
-  const b10 = rng.int(12, 38);
+  const a10 = rng.int(1, 5) * 10 + rng.int(1, 9);
+  const b10 = rng.int(1, 3) * 10 + rng.int(1, 9);
   const area100 = a10 * b10;
   const aStr = fmtDec(a10 / 10);
   const bStr = fmtDec(b10 / 10);
@@ -782,7 +791,8 @@ function genDecMulDec(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
 function genDecDivNat(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   if (diff === 'base') {
     const d = rng.int(2, 8);
-    const q10 = rng.int(12, 65);
+    let q10 = rng.int(12, 65);
+    while ((q10 * d) % 10 === 0) q10++;
     const n10 = q10 * d;
     const nStr = fmtDec(n10 / 10);
     const ans = fmtDec(q10 / 10);
@@ -806,7 +816,8 @@ function genDecDivNat(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   if (diff === 'standard') {
     // Целая часть меньше делителя → начинается с 0,
     const d = rng.pick([4, 5, 6, 8]);
-    const q100 = rng.int(15, 85);
+    let q100 = rng.int(15, 85);
+    while ((q100 * d) % 100 === 0) q100++;
     const n100 = q100 * d;
     const nStr = fmtDec(n100 / 100);
     const ans = fmtDec(q100 / 100);
@@ -827,9 +838,10 @@ function genDecDivNat(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
     };
   }
 
-  // pro: сторона квадрата по периметру или цена 1 кг
+  // pro: цена 1 пакета
   const kg = rng.pick([3, 4, 5, 6]);
-  const price10 = rng.int(125, 455); // 12,5 .. 45,5
+  let price10 = rng.int(125, 455); // 12,5 .. 45,5
+  while ((price10 * kg) % 10 === 0) price10++;
   const total10 = price10 * kg;
   const totalStr = fmtDec(total10 / 10);
   const ans = fmtDec(price10 / 10);
@@ -951,7 +963,7 @@ function genDecMulPow10(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   }
 
   if (diff === 'standard') {
-    const a10 = rng.int(125, 985); // 12,5 .. 98,5
+    const a10 = rng.int(12, 98) * 10 + rng.int(1, 9); // 12,1 .. 98,9
     const mult = rng.pick([0.1, 0.01]);
     const shift = mult === 0.1 ? 1 : 2;
     const multStr = mult === 0.1 ? '0,1' : '0,01';
@@ -976,7 +988,7 @@ function genDecMulPow10(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   }
 
   // pro: найти пропущенный множитель
-  const a100 = rng.int(215, 895); // 2,15 .. 8,95
+  const a100 = rng.int(2, 8) * 100 + rng.int(1, 9) * 10 + rng.int(1, 9); // 2,11 .. 8,99
   const modes = [
     { label: '10', factor: 10 },
     { label: '100', factor: 100 },
@@ -1007,7 +1019,7 @@ function genDecMulPow10(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
    ============================================================================ */
 function genDecDivPow10(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   if (diff === 'base') {
-    const a10 = rng.int(124, 986); // 12,4 .. 98,6
+    const a10 = rng.int(12, 98) * 10 + rng.int(1, 9); // 12,1 .. 98,9
     const div = rng.pick([10, 100]);
     const shift = div === 10 ? 1 : 2;
     const aStr = fmtDec(a10 / 10);
@@ -1031,7 +1043,7 @@ function genDecDivPow10(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   }
 
   if (diff === 'standard') {
-    const a100 = rng.int(125, 895); // 1,25 .. 8,95
+    const a100 = rng.int(1, 8) * 100 + rng.int(1, 9) * 10 + rng.int(1, 9); // 1,11 .. 8,99
     const divStr = rng.pick(['0,1', '0,01']);
     const mult = divStr === '0,1' ? 10 : 100;
     const shift = divStr === '0,1' ? 1 : 2;
@@ -1056,7 +1068,7 @@ function genDecDivPow10(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   }
 
   // pro: найти пропущенный делитель
-  const a100 = rng.int(145, 765);
+  const a100 = rng.int(1, 7) * 100 + rng.int(1, 9) * 10 + rng.int(1, 9);
   const modes = [
     { label: '10', factor: 0.1 },
     { label: '100', factor: 0.01 },
@@ -1222,7 +1234,7 @@ function genDecWordSeq(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
   }
 
   // pro: скорость лодки по течению и расстояние
-  const vBoat10 = rng.int(125, 225); // 12,5 .. 22,5
+  const vBoat10 = rng.int(12, 22) * 10 + rng.int(1, 9); // 12,1 .. 22,9
   const vRiver10 = rng.pick([15, 25, 35]); // 1,5 .. 3,5
   const t = rng.int(2, 4);
   const vTotal10 = vBoat10 + vRiver10;

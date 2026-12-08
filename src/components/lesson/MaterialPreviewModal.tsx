@@ -8,12 +8,25 @@ interface Props {
   onClose: () => void;
 }
 
+export function isSafeHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 function resolveEmbed(rawUrl: string): {
-  mode: 'image' | 'iframe';
+  mode: 'invalid' | 'image' | 'iframe';
   embedUrl: string;
   hint?: string;
 } {
   const url = rawUrl.trim();
+  if (!isSafeHttpUrl(url)) {
+    return { mode: 'invalid', embedUrl: '' };
+  }
+
   const lower = url.toLowerCase();
 
   // Картинки
@@ -70,6 +83,7 @@ function resolveEmbed(rawUrl: string): {
 
 export default function MaterialPreviewModal({ title, url, onClose }: Props) {
   const { mode, embedUrl, hint } = resolveEmbed(url);
+  const safeHref = isSafeHttpUrl(url) ? url.trim() : null;
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -99,14 +113,16 @@ export default function MaterialPreviewModal({ title, url, onClose }: Props) {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <a
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 text-xs font-bold transition"
-            >
-              Открыть отдельно ↗
-            </a>
+            {safeHref && (
+              <a
+                href={safeHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 text-xs font-bold transition"
+              >
+                Открыть отдельно ↗
+              </a>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -119,7 +135,17 @@ export default function MaterialPreviewModal({ title, url, onClose }: Props) {
         </div>
 
         <div className="flex-1 bg-slate-100 overflow-auto flex items-center justify-center">
-          {mode === 'image' ? (
+          {mode === 'invalid' ? (
+            <div className="p-6 text-center space-y-2 max-w-sm">
+              <div className="text-3xl">⚠️</div>
+              <div className="text-sm font-extrabold text-slate-800">
+                Недопустимый формат ссылки
+              </div>
+              <p className="text-xs text-slate-500">
+                Открывать можно только безопасные ссылки, начинающиеся с https:// или http://.
+              </p>
+            </div>
+          ) : mode === 'image' ? (
             <img
               src={embedUrl}
               alt={title}
@@ -129,6 +155,8 @@ export default function MaterialPreviewModal({ title, url, onClose }: Props) {
             <iframe
               src={embedUrl}
               title={title}
+              sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-forms"
+              referrerPolicy="no-referrer"
               className="w-full h-full border-0 bg-white"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
               allowFullScreen

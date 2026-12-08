@@ -3,7 +3,8 @@ import path from 'node:path';
 
 const ROOT_DIR = process.cwd();
 const OUTPUT_DIR = path.join(ROOT_DIR, 'code_dump');
-const MAX_LINES_PER_FILE = 10000;
+const MAX_LINES_PER_FILE = 9000;
+const MAX_CHARS_PER_FILE = 300000;
 
 // Папки, которые пропускаем
 const IGNORE_DIRS = new Set([
@@ -17,15 +18,22 @@ const IGNORE_DIRS = new Set([
   'out',
   'coverage',
   'code_dump',
+  'html-to-pdf',
+  'pdf-parts',
 ]);
 
-// Файлы, которые пропускаем (включая секреты и lock-файлы)
+// Файлы, которые пропускаем (включая секреты, утилиты и lock-файлы)
 const IGNORE_FILES = new Set([
   'package-lock.json',
   'yarn.lock',
   'pnpm-lock.yaml',
   'bun.lockb',
   'pack-code.mjs',
+  'split-pdf.mjs',
+  'next-env.d.ts',
+  'README.md',
+  'AGENTS.md',
+  '5.html',
 ]);
 
 // Расширения исходников, которые включаем в сборку
@@ -47,6 +55,7 @@ const ALLOWED_EXTS = new Set([
 function isIgnoredFile(fileName) {
   if (IGNORE_FILES.has(fileName)) return true;
   if (fileName.startsWith('.env')) return true; // защита ключей Supabase/API
+  if (fileName.endsWith('.local.json')) return true; // защита локальных списков учеников и PIN
   return false;
 }
 
@@ -71,6 +80,10 @@ function collectFiles(dir) {
     }
   }
   return results;
+}
+
+function countChars(lines) {
+  return lines.reduce((sum, line) => sum + line.length + 1, 0);
 }
 
 function main() {
@@ -98,6 +111,7 @@ function main() {
     ...relPaths,
     '',
   ];
+  let currentChars = countChars(currentLines);
 
   const savedParts = [];
 
@@ -105,10 +119,16 @@ function main() {
     if (currentLines.length === 0) return;
     const fileName = `code_part_${String(partIndex).padStart(2, '0')}.txt`;
     const outPath = path.join(OUTPUT_DIR, fileName);
-    fs.writeFileSync(outPath, currentLines.join('\n'), 'utf8');
-    savedParts.push({ fileName, lines: currentLines.length });
+    const content = currentLines.join('\n');
+    fs.writeFileSync(outPath, content, 'utf8');
+    savedParts.push({
+      fileName,
+      lines: currentLines.length,
+      sizeKb: Math.round(Buffer.byteLength(content, 'utf8') / 1024),
+    });
     partIndex++;
     currentLines = [];
+    currentChars = 0;
   }
 
   for (let i = 0; i < files.length; i++) {
@@ -125,33 +145,58 @@ function main() {
     ];
 
     const block = [...header, ...contentLines];
+    const blockChars = countChars(block);
 
-    // Если файл целиком влезает в лимит, но в текущей части места уже нет — переносим в новую часть целиком
+    const fitsInSinglePart =
+      block.length <= MAX_LINES_PER_FILE && blockChars <= MAX_CHARS_PER_FILE;
+
+    // Если файл целиком влезает в лимит, но в текущей части места уже нет — переносим в новую часть
     if (
-      block.length <= MAX_LINES_PER_FILE &&
+      fitsInSinglePart &&
       currentLines.length > 0 &&
-      currentLines.length + block.length > MAX_LINES_PER_FILE
+      (currentLines.length + block.length > MAX_LINES_PER_FILE ||
+        currentChars + blockChars > MAX_CHARS_PER_FILE)
     ) {
       flushPart();
     }
 
-    // Если один файл сам больше 10 000 строк — аккуратно режем по частям
-    if (block.length > MAX_LINES_PER_FILE) {
+    // Если один файл сам превышает лимиты — режем его на куски по строкам и символам
+    if (!fitsInSinglePart) {
       if (currentLines.length > 0) flushPart();
-      for (let offset = 0; offset < contentLines.length; offset += MAX_LINES_PER_FILE - 5) {
-        const chunk = contentLines.slice(offset, offset + MAX_LINES_PER_FILE - 5);
+
+      let startLine = 0;
+      while (startLine < contentLines.length) {
+        const chunk = [];
+        let chunkChars = 250; // запас под заголовок части
+
+        while (
+          startLine + chunk.length < contentLines.length &&
+          chunk.length < MAX_LINES_PER_FILE - 5
+        ) {
+          const nextLine = contentLines[startLine + chunk.length];
+          if (chunk.length > 0 && chunkChars + nextLine.length + 1 > MAX_CHARS_PER_FILE) {
+            break;
+          }
+          chunk.push(nextLine);
+          chunkChars += nextLine.length + 1;
+        }
+
+        const endLine = startLine + chunk.length;
         const partHeader = [
           '='.repeat(80),
-          `FILE: ${relPath} (lines ${offset + 1}-${offset + chunk.length})`,
+          `FILE: ${relPath} (lines ${startLine + 1}-${endLine})`,
           '='.repeat(80),
         ];
         currentLines.push(...partHeader, ...chunk);
+        currentChars = countChars(currentLines);
         flushPart();
+        startLine = endLine;
       }
       continue;
     }
 
     currentLines.push(...block);
+    currentChars += blockChars;
   }
 
   flushPart();
@@ -159,7 +204,13 @@ function main() {
   console.log(`\nГотово! Упаковано файлов исходного кода: ${files.length}`);
   console.log(`Результат в папке: ${OUTPUT_DIR}\n`);
   for (const part of savedParts) {
-    console.log(`  - ${part.fileName} (${part.lines} строк)`);
+    console.log(`  - ${part.fileName} (${part.lines} строк, ${part.sizeKb} КБ)`);
+  }
+
+  if (savedParts.length > 10) {
+    console.warn(
+      `\n⚠ Получилось ${savedParts.length} частей (больше 10). Увеличь MAX_CHARS_PER_FILE или отправляй за 2 сообщения.`
+    );
   }
 }
 

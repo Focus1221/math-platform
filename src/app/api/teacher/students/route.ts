@@ -1,24 +1,40 @@
 import { NextResponse } from 'next/server';
-import { createServerSupabase } from '@/lib/supabase/server';
-import { createAdminSupabase } from '@/lib/supabase/admin';
+import {
+  canTeacherManageStudent,
+  requireTeacher,
+  type AdminClient,
+} from '@/lib/auth/teacherAccess';
 
-async function requireTeacher() {
-  const supabase = await createServerSupabase();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+async function cleanupStudentSubmissionFiles(
+  admin: AdminClient,
+  studentId: string
+): Promise<void> {
+  const paths = new Set<string>();
 
-  if (!user) return null;
+  const [{ data: subRows }, { data: bucketFiles }] = await Promise.all([
+    admin
+      .from('submissions')
+      .select('photo_path')
+      .eq('student_id', studentId)
+      .not('photo_path', 'is', null),
+    admin.storage
+      .from('student-submissions')
+      .list(studentId, { limit: 1000 }),
+  ]);
 
-  const admin = createAdminSupabase();
-  const { data: me } = await admin
-    .from('profiles')
-    .select('role')
-    .eq('id', user.id)
-    .single();
+  for (const row of subRows || []) {
+    if (row.photo_path) paths.add(String(row.photo_path));
+  }
 
-  if (me?.role !== 'teacher') return null;
-  return { admin };
+  for (const file of bucketFiles || []) {
+    if (file.name) paths.add(`${studentId}/${file.name}`);
+  }
+
+  const allPaths = Array.from(paths);
+  for (let i = 0; i < allPaths.length; i += 100) {
+    const chunk = allPaths.slice(i, i + 100);
+    await admin.storage.from('student-submissions').remove(chunk);
+  }
 }
 
 export async function PATCH(request: Request) {
@@ -39,20 +55,15 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const { data: target } = await ctx.admin
-      .from('profiles')
-      .select('role')
-      .eq('id', studentId)
-      .single();
-
-    if (!target || target.role !== 'student') {
+    const student = await canTeacherManageStudent(ctx.admin, ctx.userId, studentId);
+    if (!student) {
       return NextResponse.json(
-        { error: 'Редактировать можно только аккаунты учеников.' },
+        { error: 'Нет доступа к этому ученику.' },
         { status: 403 }
       );
     }
 
-    const [{ error: profErr }] = await Promise.all([
+    const [{ error: profErr }, { error: authErr }] = await Promise.all([
       ctx.admin
         .from('profiles')
         .update({ full_name: fullName })
@@ -62,8 +73,11 @@ export async function PATCH(request: Request) {
       }),
     ]);
 
-    if (profErr) {
-      return NextResponse.json({ error: profErr.message }, { status: 500 });
+    if (profErr || authErr) {
+      return NextResponse.json(
+        { error: profErr?.message || authErr?.message || 'Ошибка переименования' },
+        { status: 500 }
+      );
     }
 
     return NextResponse.json({ ok: true, fullName });
@@ -86,18 +100,15 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ error: 'Не указан ID ученика' }, { status: 400 });
     }
 
-    const { data: target } = await ctx.admin
-      .from('profiles')
-      .select('role')
-      .eq('id', id)
-      .single();
-
-    if (!target || target.role !== 'student') {
+    const student = await canTeacherManageStudent(ctx.admin, ctx.userId, id);
+    if (!student) {
       return NextResponse.json(
-        { error: 'Удалять можно только аккаунты учеников.' },
+        { error: 'Нет доступа к этому ученику.' },
         { status: 403 }
       );
     }
+
+    await cleanupStudentSubmissionFiles(ctx.admin, id);
 
     // Удаление из auth.users каскадно очищает профиль, карточку PIN, прогресс и сдачи ДЗ
     const { error } = await ctx.admin.auth.admin.deleteUser(id);

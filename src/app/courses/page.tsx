@@ -2,24 +2,17 @@ import { Suspense } from 'react';
 import { connection } from 'next/server';
 import { createServerSupabase } from '@/lib/supabase/server';
 import { createAdminSupabase } from '@/lib/supabase/admin';
+import { getLocalDateISO } from '@/lib/format/cleanTopic';
 import CourseListClient, {
   type MapTopicItem,
 } from '@/components/courses/CourseListClient';
 import type { Course, Profile } from '@/types/db';
 
-function getKzDateISO(offsetDays = 0): string {
-  const now = new Date();
-  now.setDate(now.getDate() + offsetDays);
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Almaty' }).format(
-    now
-  );
-}
-
 async function CoursesContent() {
   await connection();
   const supabase = await createServerSupabase();
-  const todayIso = getKzDateISO(0);
-  const tomorrowIso = getKzDateISO(1);
+  const todayIso = getLocalDateISO(0);
+  const tomorrowIso = getLocalDateISO(1);
 
   const {
     data: { user },
@@ -81,13 +74,32 @@ async function CoursesContent() {
   if (user) {
     const admin = createAdminSupabase();
     const isTeacher = profile?.role === 'teacher';
-    let schQuery = supabase
-      .from('class_schedule')
-      .select('topic_id, lesson_date');
 
-    if (!isTeacher && profile?.classroom_id) {
-      schQuery = schQuery.eq('classroom_id', profile.classroom_id);
-    }
+    const loadScheduleRows = async () => {
+      if (isTeacher) {
+        const { data: clsRows } = await supabase
+          .from('classrooms')
+          .select('id')
+          .eq('teacher_id', user.id);
+
+        const ownedClassIds = (clsRows || []).map((c) => c.id);
+        if (ownedClassIds.length === 0) return { data: [] };
+
+        return supabase
+          .from('class_schedule')
+          .select('topic_id, lesson_date')
+          .in('classroom_id', ownedClassIds);
+      }
+
+      if (profile?.classroom_id) {
+        return supabase
+          .from('class_schedule')
+          .select('topic_id, lesson_date')
+          .eq('classroom_id', profile.classroom_id);
+      }
+
+      return { data: [] };
+    };
 
     const [
       { data: progRows },
@@ -101,11 +113,9 @@ async function CoursesContent() {
         .eq('student_id', user.id),
       supabase
         .from('submissions')
-        .select('task_id')
+        .select('task_id, is_correct, status')
         .eq('student_id', user.id),
-      isTeacher || profile?.classroom_id
-        ? schQuery
-        : Promise.resolve({ data: [] }),
+      loadScheduleRows(),
       admin
         .from('lesson_stars')
         .select('topic_id, slides_done, practice_done, practice_solved, homework_done')
@@ -129,7 +139,13 @@ async function CoursesContent() {
     }
 
     for (const s of subRows || []) {
-      doneTaskIds.add(s.task_id);
+      if (
+        s.is_correct === true ||
+        s.status === 'pending_review' ||
+        s.status === 'graded'
+      ) {
+        doneTaskIds.add(s.task_id);
+      }
     }
 
     for (const sch of schRows || []) {

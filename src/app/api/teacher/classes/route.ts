@@ -1,26 +1,9 @@
 import { NextResponse } from 'next/server';
-import { createServerSupabase } from '@/lib/supabase/server';
-import { createAdminSupabase } from '@/lib/supabase/admin';
-
-async function requireTeacher() {
-  const supabase = await createServerSupabase();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) return null;
-
-  const admin = createAdminSupabase();
-  
-  const { data: profile } = await admin
-    .from('profiles')
-    .select('id, role')
-    .eq('id', user.id)
-    .single();
-
-  if (profile?.role !== 'teacher') return null;
-  return { userId: user.id, admin };
-}
+import {
+  assertTeacherOwnsClassroom,
+  canTeacherManageStudent,
+  requireTeacher,
+} from '@/lib/auth/teacherAccess';
 
 function generateJoinCode(grade: number) {
   const num = Math.floor(1000 + Math.random() * 9000);
@@ -29,7 +12,9 @@ function generateJoinCode(grade: number) {
 
 export async function POST(request: Request) {
   const ctx = await requireTeacher();
-  if (!ctx) return NextResponse.json({ error: 'Доступ только для учителя' }, { status: 403 });
+  if (!ctx) {
+    return NextResponse.json({ error: 'Доступ только для учителя' }, { status: 403 });
+  }
 
   const body = await request.json();
   const name = String(body.name || '').trim();
@@ -40,7 +25,10 @@ export async function POST(request: Request) {
     .replace(/[^A-Z0-9-]/g, '');
 
   if (!name) {
-    return NextResponse.json({ error: 'Укажите название класса (напр. 5 «А»)' }, { status: 400 });
+    return NextResponse.json(
+      { error: 'Укажите название класса (напр. 5 «А»)' },
+      { status: 400 }
+    );
   }
 
   const joinCode = rawCode || generateJoinCode(gradeNumber);
@@ -68,24 +56,71 @@ export async function POST(request: Request) {
 
 export async function PATCH(request: Request) {
   const ctx = await requireTeacher();
-  if (!ctx) return NextResponse.json({ error: 'Доступ только для учителя' }, { status: 403 });
+  if (!ctx) {
+    return NextResponse.json({ error: 'Доступ только для учителя' }, { status: 403 });
+  }
 
   const body = await request.json();
-  const studentId = String(body.studentId || '');
-  const classroomId = body.classroomId ? String(body.classroomId) : null;
+  const studentId = String(body.studentId || '').trim();
+  const classroomId = body.classroomId ? String(body.classroomId).trim() : null;
 
   if (!studentId) {
     return NextResponse.json({ error: 'Не указан ученик' }, { status: 400 });
   }
 
+  const student = await canTeacherManageStudent(
+    ctx.admin,
+    ctx.userId,
+    studentId,
+    { allowUnassigned: true }
+  );
+  if (!student) {
+    return NextResponse.json(
+      { error: 'Нет доступа к этому ученику' },
+      { status: 403 }
+    );
+  }
+
+  let nextClassName = '';
+  let nextGradeNumber: number | null = null;
+
+  if (classroomId) {
+    const cls = await assertTeacherOwnsClassroom(ctx.admin, ctx.userId, classroomId);
+    if (!cls) {
+      return NextResponse.json(
+        { error: 'Класс не найден или принадлежит другому учителю' },
+        { status: 403 }
+      );
+    }
+
+    nextClassName = cls.name;
+    nextGradeNumber = cls.grade_number;
+  }
+
   const { error } = await ctx.admin
     .from('profiles')
-    .update({ classroom_id: classroomId })
+    .update({
+      classroom_id: classroomId,
+      class_name: nextClassName,
+      grade_number: nextGradeNumber,
+    })
     .eq('id', studentId)
     .eq('role', 'student');
-    await ctx.admin.from('student_access_cards').update({ classroom_id: classroomId }).eq('student_id', studentId);
+
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  const { error: cardErr } = await ctx.admin
+    .from('student_access_cards')
+    .update({
+      classroom_id: classroomId,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('student_id', studentId);
+
+  if (cardErr) {
+    return NextResponse.json({ error: cardErr.message }, { status: 500 });
   }
 
   return NextResponse.json({ ok: true });
@@ -93,14 +128,33 @@ export async function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   const ctx = await requireTeacher();
-  if (!ctx) return NextResponse.json({ error: 'Доступ только для учителя' }, { status: 403 });
+  if (!ctx) {
+    return NextResponse.json({ error: 'Доступ только для учителя' }, { status: 403 });
+  }
 
   const { searchParams } = new URL(request.url);
   const id = searchParams.get('id');
-  if (!id) return NextResponse.json({ error: 'Не указан ID класса' }, { status: 400 });
+  if (!id) {
+    return NextResponse.json({ error: 'Не указан ID класса' }, { status: 400 });
+  }
 
-  const { error } = await ctx.admin.from('classrooms').delete().eq('id', id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  const owned = await assertTeacherOwnsClassroom(ctx.admin, ctx.userId, id);
+  if (!owned) {
+    return NextResponse.json(
+      { error: 'Класс не найден или принадлежит другому учителю' },
+      { status: 403 }
+    );
+  }
+
+  const { error } = await ctx.admin
+    .from('classrooms')
+    .delete()
+    .eq('id', id)
+    .eq('teacher_id', ctx.userId);
+
+  if (error) {
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
 
   return NextResponse.json({ ok: true });
 }
