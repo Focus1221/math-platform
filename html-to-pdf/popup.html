@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <style>
+    body {
+      margin: 0;
+      padding: 12px;
+      width: 260px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      background: #ffffff;
+      color: #1f1f1f;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    button {
+      display: block;
+      width: 100%;
+      margin-bottom: 8px;
+      padding: 9px 10px;
+      border-radius: 8px;
+      border: 1px solid #d0d7de;
+      background: #f6f8fa;
+      color: #1f1f1f;
+      text-align: left;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #eaf2ff;
+      border-color: #0b57d0;
+    }
+    .primary {
+      background: #0b57d0;
+      border-color: #0b57d0;
+      color: #ffffff;
+    }
+    .primary:hover {
+      background: #0842a0;
+    }
+    .title {
+      display: block;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .sub {
+      display: block;
+      margin-top: 2px;
+      font-size: 11px;
+      opacity: 0.85;
+    }
+    #status {
+      margin-top: 4px;
+      font-size: 11px;
+      color: #b3261e;
+    }
+  </style>
+</head>
+<body>
+  <h1>Экспорт чата Gemini</h1>
+  <button id="btn-html" class="primary" type="button">
+    <span class="title">Интерактивный HTML (.html)</span>
+    <span class="sub">Поиск, скрины, сворачивание кода + выгрузка для ИИ</span>
+  </button>
+  <button id="btn-md" type="button">
+    <span class="title">Скачать Markdown (.md)</span>
+    <span class="sub">Чистый текст и код для загрузки в ИИ</span>
+  </button>
+  <button id="btn-pdf" type="button">
+    <span class="title">Сохранить как PDF</span>
+    <span class="sub">Для печати на бумаге</span>
+  </button>
+  <div id="status"></div>
+  <script src="popup.js"></script>
+</body>
+</html>

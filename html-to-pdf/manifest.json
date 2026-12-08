@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Gemini Chat Exporter",
+  "version": "2.2",
+  "description": "Экспорт чата Gemini в интерактивный HTML со скриншотами, Markdown и PDF",
+  "permissions": ["activeTab", "scripting"],
+  "host_permissions": [
+    "https://gemini.google.com/*",
+    "https://*.gemini.google.com/*",
+    "https://*.googleusercontent.com/*",
+    "https://*.google.com/*",
+    "https://*.gstatic.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Экспорт чата Gemini",
+    "default_popup": "popup.html"
+  }
+}
