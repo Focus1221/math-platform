@@ -44,6 +44,8 @@ export interface GeneratorEntry {
   id: string;
   title: string;
   quarter: 1 | 2 | 3 | 4;
+  orderIndex?: number;
+  gradeNumber?: number;
   generate: TopicGeneratorFn;
 }
 

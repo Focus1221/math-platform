@@ -177,7 +177,6 @@ export default function JournalClient({
     return students
       .filter((s) => {
         if (selectedClassId === 'all') return true;
-        if (selectedClassId === 'unassigned') return !s.classroom_id;
         return s.classroom_id === selectedClassId;
       })
       .sort((a, b) => a.full_name.localeCompare(b.full_name, 'ru'));
@@ -278,7 +277,7 @@ export default function JournalClient({
   async function handleDeleteClass(cls: ClassroomRow) {
     if (
       !confirm(
-        `Удалить класс ${cls.name}? Ученики не удалятся, но перейдут в «Без класса».`
+        `Удалить класс ${cls.name}? Аккаунты учеников не удалятся — они открепятся от класса и смогут присоединиться к новому по коду.`
       )
     ) {
       return;
@@ -288,9 +287,7 @@ export default function JournalClient({
     });
     if (res.ok) {
       setClassrooms((prev) => prev.filter((c) => c.id !== cls.id));
-      setStudents((prev) =>
-        prev.map((s) => (s.classroom_id === cls.id ? { ...s, classroom_id: null } : s))
-      );
+      setStudents((prev) => prev.filter((s) => s.classroom_id !== cls.id));
       if (selectedClassId === cls.id) setSelectedClassId('all');
     }
   }
@@ -335,18 +332,34 @@ export default function JournalClient({
     }
   }
 
-  async function handleAssignClass(studentId: string, classroomId: string) {
-    setBusyStudentId(studentId);
+  async function handleAssignClass(student: StudentRow, classroomId: string) {
+    const nextId = classroomId || null;
+
+    if (!nextId) {
+      const confirmed = confirm(
+        `Открепить ученика «${student.full_name}» от класса? Он исчезнет из вашего журнала и сможет войти в другой класс по коду приглашения.`
+      );
+      if (!confirmed) return;
+    }
+
+    setBusyStudentId(student.id);
     try {
-      const nextId = classroomId || null;
       const res = await fetch('/api/teacher/classes', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ studentId, classroomId: nextId }),
+        body: JSON.stringify({ studentId: student.id, classroomId: nextId }),
       });
-      if (res.ok) {
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || 'Не удалось изменить класс ученика');
+        return;
+      }
+
+      if (!nextId) {
+        setStudents((prev) => prev.filter((s) => s.id !== student.id));
+      } else {
         setStudents((prev) =>
-          prev.map((s) => (s.id === studentId ? { ...s, classroom_id: nextId } : s))
+          prev.map((s) => (s.id === student.id ? { ...s, classroom_id: nextId } : s))
         );
       }
     } finally {
@@ -477,7 +490,7 @@ export default function JournalClient({
 
       const clsName = st.classroom_id
         ? classMap.get(st.classroom_id)?.name || ''
-        : 'Без класса';
+        : '';
       return [st.full_name, clsName, doneCount, totalScore, totalSim, ...cells]
         .map(esc)
         .join(';');
@@ -609,13 +622,12 @@ export default function JournalClient({
                   }}
                   className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl"
                 >
-                  <option value="all">Все классы ({students.length})</option>
+                  <option value="all">Все мои классы ({students.length})</option>
                   {classrooms.map((c) => (
                     <option key={c.id} value={c.id}>
                       Класс {c.name} ({c.join_code})
                     </option>
                   ))}
-                  <option value="unassigned">Без класса</option>
                 </select>
 
                 <select
@@ -779,7 +791,7 @@ export default function JournalClient({
             {visibleStudents.length === 0 ? (
               <div className="bg-white rounded-3xl border border-slate-200 p-10 text-center text-sm text-slate-500">
                 В выбранном классе пока нет учеников. Перейди во вкладку «Классы и
-                ученики», чтобы создать класс и добавить детей списком.
+                ученики», чтобы создать класс, добавить детей списком или раздать им код класса.
               </div>
             ) : (
               <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-x-auto">
@@ -867,7 +879,7 @@ export default function JournalClient({
                               {st.full_name}
                             </div>
                             <div className="text-[10px] text-slate-400">
-                              {clsName ? `Класс ${clsName}` : 'Без класса'}
+                              {clsName ? `Класс ${clsName}` : ''}
                             </div>
                           </td>
                           <td className="px-3 py-2.5 text-center font-bold text-slate-700 tabular-nums">
@@ -1163,13 +1175,19 @@ export default function JournalClient({
               )}
 
               <div className="space-y-3">
-                <h2 className="text-sm font-extrabold text-slate-900">
-                  Список учеников ({students.length})
-                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-extrabold text-slate-900">
+                    Ученики моих классов ({students.length})
+                  </h2>
+                  <span className="text-[11px] text-slate-400">
+                    Новые ученики могут также войти сами по коду класса
+                  </span>
+                </div>
 
                 {students.length === 0 ? (
                   <div className="p-8 text-center text-xs text-slate-500">
-                    Пока нет зарегистрированных учеников.
+                    В ваших классах пока нет учеников. Добавьте их списком выше или
+                    передайте им код класса.
                   </div>
                 ) : (
                   <div className="divide-y divide-slate-100">
@@ -1204,15 +1222,15 @@ export default function JournalClient({
                           <select
                             disabled={busyStudentId === st.id}
                             value={st.classroom_id || ''}
-                            onChange={(e) => handleAssignClass(st.id, e.target.value)}
+                            onChange={(e) => handleAssignClass(st, e.target.value)}
                             className="px-3 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-xl"
                           >
-                            <option value="">Без класса</option>
                             {classrooms.map((c) => (
                               <option key={c.id} value={c.id}>
                                 {c.name}
                               </option>
                             ))}
+                            <option value="">Открепить от класса</option>
                           </select>
 
                           <button

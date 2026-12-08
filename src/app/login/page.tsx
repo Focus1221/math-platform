@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
@@ -14,7 +14,7 @@ type AuthView = 'pin' | 'email_login' | 'register';
 
 export default function LoginPage() {
   const router = useRouter();
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const [view, setView] = useState<AuthView>('pin');
 
@@ -32,6 +32,7 @@ export default function LoginPage() {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
   // Автоподстановка логина при переходе по QR-коду (/login?u=ulan5a)
   useEffect(() => {
@@ -46,6 +47,7 @@ export default function LoginPage() {
   async function handlePinLogin(e: React.FormEvent) {
     e.preventDefault();
     setError('');
+    setNotice('');
     const cleanLogin = normalizeStudentLogin(studentLogin);
     const cleanPin = pinCode.trim();
 
@@ -73,6 +75,7 @@ export default function LoginPage() {
   async function handleEmailLogin(e: React.FormEvent) {
     e.preventDefault();
     setError('');
+    setNotice('');
     setLoading(true);
 
     const { error: signErr } = await supabase.auth.signInWithPassword({
@@ -82,7 +85,11 @@ export default function LoginPage() {
     setLoading(false);
 
     if (signErr) {
-      setError('Неверный email или пароль.');
+      if (signErr.message.toLowerCase().includes('email not confirmed')) {
+        setError('Почта ещё не подтверждена. Перейди по ссылке из письма.');
+      } else {
+        setError('Неверный email или пароль.');
+      }
       return;
     }
 
@@ -93,6 +100,7 @@ export default function LoginPage() {
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();
     setError('');
+    setNotice('');
     setLoading(true);
 
     try {
@@ -116,13 +124,11 @@ export default function LoginPage() {
         return;
       }
 
-      const { error: signErr } = await supabase.auth.signInWithPassword({
-        email: email.trim().toLowerCase(),
-        password,
-      });
-
-      if (signErr) {
-        setError('Аккаунт создан, но войти не удалось. Попробуй войти вручную.');
+      if (data.needsEmailConfirmation) {
+        setNotice(
+          `Аккаунт создан! Мы отправили письмо на ${email.trim().toLowerCase()}. Подтверди почту по ссылке из письма и войди.`
+        );
+        setPassword('');
         setView('email_login');
         setLoading(false);
         return;
@@ -167,6 +173,7 @@ export default function LoginPage() {
               onClick={() => {
                 setView(id);
                 setError('');
+                setNotice('');
               }}
               className={`py-2 rounded-xl text-xs font-bold transition ${
                 view === id
@@ -178,6 +185,12 @@ export default function LoginPage() {
             </button>
           ))}
         </div>
+
+        {notice && (
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 animate-pop">
+            ✓ {notice}
+          </div>
+        )}
 
         {error && (
           <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700 animate-shake">

@@ -32,7 +32,10 @@ export interface CallGeminiOptions {
   responseSchema?: Record<string, unknown>;
   logLabel?: string;
   models?: readonly string[];
+  /** Таймаут одной попытки (мс) */
   timeoutMs?: number;
+  /** Общий бюджет времени на всю цепочку фолбэков (мс), чтобы уложиться в maxDuration = 60s */
+  totalBudgetMs?: number;
 }
 
 export type CallGeminiResult =
@@ -165,18 +168,27 @@ export async function callGemini(
 ): Promise<CallGeminiResult> {
   const apiKey = getGeminiApiKey();
   if (!apiKey) {
+    console.error('[Gemini] GEMINI_API_KEY is not configured');
     return {
       ok: false,
       status: 500,
       httpStatus: 500,
-      error: 'На сервере не настроен GEMINI_API_KEY в переменных окружения.',
+      error: 'ИИ-сервис временно не настроен на сервере.',
       attempts: [],
     };
   }
 
   const models = resolveModelChain(options.models);
   const label = options.logLabel || 'Gemini';
-  const timeoutMs = Math.max(5000, Math.min(50_000, options.timeoutMs ?? 25_000));
+  const totalBudgetMs = Math.max(
+    8_000,
+    Math.min(54_000, options.totalBudgetMs ?? 50_000)
+  );
+  const perAttemptCapMs = Math.max(
+    4_000,
+    Math.min(totalBudgetMs, options.timeoutMs ?? 18_000)
+  );
+  const deadline = Date.now() + totalBudgetMs;
 
   const generationConfig: Record<string, unknown> = {
     temperature: options.temperature ?? 0.6,
@@ -205,6 +217,14 @@ export async function callGemini(
   const attempts: string[] = [];
 
   for (const model of models) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs < 2_500) {
+      lastStatus = 504;
+      attempts.push(`${model}:budget_exhausted`);
+      break;
+    }
+
+    const attemptTimeoutMs = Math.min(perAttemptCapMs, remainingMs);
     const endpoint =
       'https://generativelanguage.googleapis.com/v1beta/models/' +
       encodeURIComponent(model) +
@@ -219,7 +239,7 @@ export async function callGemini(
           'x-goog-api-key': apiKey,
         },
         body: bodyStr,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(attemptTimeoutMs),
       });
     } catch (err) {
       const isTimeout =
@@ -227,7 +247,7 @@ export async function callGemini(
         (err.name === 'TimeoutError' || err.name === 'AbortError');
       lastStatus = isTimeout ? 504 : 502;
       lastReason = isTimeout
-        ? `Превышен таймаут ожидания (${Math.round(timeoutMs / 1000)} с)`
+        ? `Превышен таймаут ожидания (${Math.round(attemptTimeoutMs / 1000)} с)`
         : err instanceof Error
           ? err.message
           : 'Сетевая ошибка';
@@ -264,15 +284,29 @@ export async function callGemini(
     }
 
     if (res.status === 503 || res.status === 429) {
-      await new Promise((r) => setTimeout(r, 400));
+      const waitMs = Math.min(350, Math.max(0, deadline - Date.now() - 2_500));
+      if (waitMs > 50) {
+        await new Promise((r) => setTimeout(r, waitMs));
+      }
     }
   }
+
+  console.error(
+    `${label} all models failed (${lastStatus}) [${attempts.join(', ')}]: ${lastReason}`
+  );
+
+  const publicError =
+    lastStatus === 504
+      ? 'ИИ отвечает слишком долго. Попробуй повторить запрос через несколько секунд.'
+      : lastStatus === 429 || lastStatus === 503
+        ? 'ИИ сейчас перегружен. Попробуй повторить запрос через минуту.'
+        : 'Не удалось получить ответ от ИИ. Попробуй чуть позже.';
 
   return {
     ok: false,
     status: lastStatus,
-    httpStatus: lastStatus === 504 ? 504 : 502,
-    error: `Ошибка ${label} (${lastStatus}) [${attempts.join(', ')}]: ${lastReason}`,
+    httpStatus: lastStatus === 504 ? 504 : lastStatus === 429 ? 429 : 502,
+    error: publicError,
     attempts,
   };
 }

@@ -17,7 +17,7 @@ export interface OwnedClassroom {
 export interface ManagedStudent {
   id: string;
   full_name: string | null;
-  classroom_id: string | null;
+  classroom_id: string;
 }
 
 export async function requireTeacher(): Promise<TeacherContext | null> {
@@ -75,33 +75,25 @@ export async function assertTeacherOwnsClassroom(
 export async function canTeacherManageStudent(
   admin: AdminClient,
   teacherId: string,
-  studentId: string,
-  options: { allowUnassigned?: boolean } = {}
+  studentId: string
 ): Promise<ManagedStudent | null> {
-  const { allowUnassigned = false } = options;
-
   const { data: target } = await admin
     .from('profiles')
     .select('id, role, full_name, classroom_id')
     .eq('id', studentId)
     .maybeSingle();
 
-  if (!target || target.role !== 'student') return null;
-
-  const currentClassroomId = target.classroom_id
-    ? String(target.classroom_id)
-    : null;
-
-  if (currentClassroomId) {
-    const owned = await assertTeacherOwnsClassroom(
-      admin,
-      teacherId,
-      currentClassroomId
-    );
-    if (!owned) return null;
-  } else if (!allowUnassigned) {
+  if (!target || target.role !== 'student' || !target.classroom_id) {
     return null;
   }
+
+  const currentClassroomId = String(target.classroom_id);
+  const owned = await assertTeacherOwnsClassroom(
+    admin,
+    teacherId,
+    currentClassroomId
+  );
+  if (!owned) return null;
 
   return {
     id: String(target.id),

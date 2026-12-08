@@ -1,6 +1,5 @@
 'use client';
-
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { playSound } from '@/lib/audio/sound';
 import type { LessonSlide, SlideType, SlideVisual, Topic } from '@/types/db';
@@ -9,7 +8,7 @@ interface Props {
   topic: Topic;
   onTopicUpdated: (updated: Topic) => void;
 }
-
+const supabase = useMemo(() => createClient(), []);
 const TYPE_OPTIONS: { value: SlideType; label: string }[] = [
   { value: 'intro', label: '🚀 Зачем это нужно' },
   { value: 'concept', label: '💡 Главное правило' },

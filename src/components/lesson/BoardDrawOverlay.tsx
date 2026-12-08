@@ -1,6 +1,5 @@
 'use client';
-
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { playSound } from '@/lib/audio/sound';
 import {
@@ -107,7 +106,7 @@ interface Props {
   onMaterialSaved?: (material: Material) => void;
   onLayoutChange?: (mode: BoardViewMode) => void;
 }
-
+const supabase = useMemo(() => createClient(), []);
 const BRUSH_TOOLS: { id: BrushTool; label: string; Icon: typeof IconPen }[] = [
   { id: 'pen', label: 'Ручка', Icon: IconPen },
   { id: 'highlighter', label: 'Маркер', Icon: IconHighlighter },

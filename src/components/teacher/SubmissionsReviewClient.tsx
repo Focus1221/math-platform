@@ -100,12 +100,7 @@ export default function SubmissionsReviewClient({
 
   const visibleItems = useMemo(() => {
     return items.filter((item) => {
-      if (classFilter === 'unassigned' && item.classroomId !== null) return false;
-      if (
-        classFilter !== 'all' &&
-        classFilter !== 'unassigned' &&
-        item.classroomId !== classFilter
-      ) {
+      if (classFilter !== 'all' && item.classroomId !== classFilter) {
         return false;
       }
 
@@ -250,7 +245,6 @@ export default function SubmissionsReviewClient({
                   Класс {c.name}
                 </option>
               ))}
-              <option value="unassigned">Без класса</option>
             </select>
           </div>
 

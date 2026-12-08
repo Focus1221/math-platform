@@ -30,6 +30,7 @@ interface ServerExamAttempt {
   started_at: string;
   ends_at: string;
   finished_at: string | null;
+  draft_answers?: Record<string, string> | null;
 }
 
 interface ClientExamSession {
@@ -44,7 +45,6 @@ const DIFF_META: Record<HomeworkTask['difficulty'], { label: string; cls: string
   pro: { label: 'Профи', cls: 'bg-purple-50 text-purple-700 border-purple-200' },
 };
 
-// Детерминированное перемешивание (одинаковое при F5, разное у каждого ученика)
 function hashString(str: string): number {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) {
@@ -92,6 +92,28 @@ function toClientExamSession(
     localEndsAt: Date.now() + remainingMs,
     finishedAt,
   };
+}
+
+function getRemainingExamSeconds(session: ClientExamSession): number {
+  if (session.finishedAt) return 0;
+  return Math.max(0, Math.ceil((session.localEndsAt - Date.now()) / 1000));
+}
+
+function buildSubmissionPhotoPath(
+  userId: string,
+  taskId: string,
+  fileName: string
+): string {
+  const ext = fileName.split('.').pop() || 'jpg';
+  return `${userId}/${taskId}_${Date.now()}.${ext}`;
+}
+
+function isSubmissionLockedForEdit(
+  examLocked: boolean,
+  isTeacher: boolean,
+  sub?: Submission
+): boolean {
+  return examLocked || (!isTeacher && sub?.status === 'graded');
 }
 
 function getDraftStorageKey(userId: string | undefined, topicId: string): string {
@@ -161,10 +183,10 @@ function HomeworkShortInput({
         placeholder="Введи ответ (напр. 42 или 3/4)..."
         className="px-4 py-2.5 text-sm font-semibold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:border-indigo-500 disabled:opacity-60"
       />
-      {!examMode && (
+      {!examMode && !disabled && (
         <button
           type="submit"
-          disabled={busy || disabled}
+          disabled={busy}
           className="btn-tactile px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 disabled:opacity-60 text-white text-xs sm:text-sm font-bold transition shrink-0"
         >
           {busy ? 'Проверка...' : 'Проверить'}
@@ -204,12 +226,15 @@ export default function HomeworkTab({
   const [busyTasks, setBusyTasks] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
 
-  // Серверное состояние экзамена СОР / СОЧ
+  // Серверное состояние экзамена СОР / СОЧ и автосейва
   const [examSession, setExamSession] = useState<ClientExamSession | null>(null);
   const [remainingSec, setRemainingSec] = useState<number | null>(null);
   const [startingExam, setStartingExam] = useState(false);
   const [submittingExam, setSubmittingExam] = useState(false);
   const [examAutoExpired, setExamAutoExpired] = useState(false);
+  const [examSaveState, setExamSaveState] = useState<
+    'idle' | 'saving' | 'saved' | 'offline'
+  >('idle');
 
   // Поля ручного конструктора ДЗ
   const [hwType, setHwType] = useState<'test' | 'input' | 'open'>('test');
@@ -233,6 +258,8 @@ export default function HomeworkTab({
   const submissionsRef = useRef(submissions);
   const tasksRef = useRef(tasks);
   const finishLockRef = useRef(false);
+  const examSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const examDirtyRef = useRef(false);
 
   useEffect(() => {
     draftAnswersRef.current = draftAnswers;
@@ -245,6 +272,17 @@ export default function HomeworkTab({
   useEffect(() => {
     tasksRef.current = tasks;
   }, [tasks]);
+
+  const clearExamSaveTimer = useCallback(() => {
+    if (examSaveTimerRef.current) {
+      clearTimeout(examSaveTimerRef.current);
+      examSaveTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => clearExamSaveTimer();
+  }, [clearExamSaveTimer]);
 
   const setTaskBusy = useCallback((taskId: string, isBusy: boolean) => {
     setBusyTasks((prev) => {
@@ -273,12 +311,15 @@ export default function HomeworkTab({
   useEffect(() => {
     let cancelled = false;
     finishLockRef.current = false;
+    examDirtyRef.current = false;
+    clearExamSaveTimer();
 
     async function load() {
       setLoading(true);
       setAiDrafts([]);
       setAiError('');
       setExamAutoExpired(false);
+      setExamSaveState('idle');
       setBusyTasks({});
 
       try {
@@ -300,6 +341,7 @@ export default function HomeworkTab({
         const mergedDrafts: Record<string, string> = {};
         const signedMap: Record<string, string> = {};
         let resolvedSession: ClientExamSession | null = null;
+        let serverExamDrafts: Record<string, string> = {};
 
         if (profileId && loadedTasks.length > 0) {
           const [subResult, attemptResult] = await Promise.all([
@@ -334,21 +376,38 @@ export default function HomeworkTab({
           }
 
           if (attemptResult?.attempt) {
+            const rawAttempt = attemptResult.attempt as ServerExamAttempt;
             resolvedSession = toClientExamSession(
-              attemptResult.attempt as ServerExamAttempt,
+              rawAttempt,
               Number(attemptResult.serverNow)
             );
+            if (
+              !resolvedSession.finishedAt &&
+              rawAttempt.draft_answers &&
+              typeof rawAttempt.draft_answers === 'object'
+            ) {
+              serverExamDrafts = rawAttempt.draft_answers;
+              for (const [tid, val] of Object.entries(serverExamDrafts)) {
+                if (validTaskIds.has(tid) && typeof val === 'string') {
+                  mergedDrafts[tid] = val;
+                }
+              }
+            }
           }
         }
 
         const cleanedLocal: Record<string, string> = {};
+        let hasUnsyncedLocalExam = false;
         if (!resolvedSession?.finishedAt) {
           for (const [taskId, localVal] of Object.entries(savedLocal)) {
             if (!validTaskIds.has(taskId)) continue;
-            const serverVal = subMap[taskId]?.answer_text || '';
+            if (!isTeacher && subMap[taskId]?.status === 'graded') continue;
+            const serverVal =
+              serverExamDrafts[taskId] ?? subMap[taskId]?.answer_text ?? '';
             if (localVal !== serverVal) {
               mergedDrafts[taskId] = localVal;
               cleanedLocal[taskId] = localVal;
+              if (resolvedSession) hasUnsyncedLocalExam = true;
             }
           }
         }
@@ -357,18 +416,17 @@ export default function HomeworkTab({
         if (!cancelled) {
           submissionsRef.current = subMap;
           draftAnswersRef.current = mergedDrafts;
+          examDirtyRef.current = hasUnsyncedLocalExam;
           setSubmissions(subMap);
           setDraftAnswers(mergedDrafts);
           setUnsavedDrafts(cleanedLocal);
           setPhotoUrls(signedMap);
           setExamSession(resolvedSession);
           if (resolvedSession && !resolvedSession.finishedAt) {
-            setRemainingSec(
-              Math.max(
-                0,
-                Math.ceil((resolvedSession.localEndsAt - Date.now()) / 1000)
-              )
-            );
+            setRemainingSec(getRemainingExamSeconds(resolvedSession));
+            if (Object.keys(serverExamDrafts).length > 0 && !hasUnsyncedLocalExam) {
+              setExamSaveState('saved');
+            }
           } else {
             setRemainingSec(null);
           }
@@ -384,13 +442,101 @@ export default function HomeworkTab({
     return () => {
       cancelled = true;
     };
-  }, [supabase, topic.id, profileId, draftStorageKey, isStudentExam]);
+  }, [
+    supabase,
+    topic.id,
+    profileId,
+    draftStorageKey,
+    isStudentExam,
+    isTeacher,
+    clearExamSaveTimer,
+  ]);
 
   const examStarted = Boolean(examSession);
   const examFinished = Boolean(examSession?.finishedAt);
   const examActive = isStudentExam && tasks.length > 0 && examStarted && !examFinished;
   const examNotStarted = isStudentExam && tasks.length > 0 && !examStarted;
   const examLocked = isStudentExam && examFinished;
+
+  // Отправка текущих черновиков СОР/СОЧ на сервер (keepalive только при сворачивании вкладки)
+  const syncExamDraftsToServer = useCallback(
+    async (options?: { keepalive?: boolean }) => {
+      if (!examActive || finishLockRef.current || !examDirtyRef.current) return;
+
+      const useKeepalive = Boolean(options?.keepalive);
+      if (!useKeepalive) {
+        setExamSaveState('saving');
+      }
+
+      try {
+        const res = await fetch('/api/exam/attempt', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          ...(useKeepalive ? { keepalive: true } : {}),
+          body: JSON.stringify({
+            topicId: topic.id,
+            action: 'save',
+            answers: draftAnswersRef.current,
+          }),
+        });
+
+        if (res.ok) {
+          examDirtyRef.current = false;
+          setExamSaveState('saved');
+        } else if (!useKeepalive) {
+          setExamSaveState('offline');
+        }
+      } catch {
+        if (!useKeepalive) {
+          setExamSaveState('offline');
+        }
+      }
+    },
+    [examActive, topic.id]
+  );
+
+  const scheduleExamAutosave = useCallback(() => {
+    if (!examActive) return;
+    examDirtyRef.current = true;
+    clearExamSaveTimer();
+    examSaveTimerRef.current = setTimeout(() => {
+      void syncExamDraftsToServer();
+    }, 2000);
+  }, [examActive, clearExamSaveTimer, syncExamDraftsToServer]);
+
+  // Синхронизация при сворачивании вкладки, возврате интернета и периодический фоновый бэкап
+  useEffect(() => {
+    if (!examActive) return;
+
+    if (examDirtyRef.current) {
+      void syncExamDraftsToServer();
+    }
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden' && examDirtyRef.current) {
+        void syncExamDraftsToServer({ keepalive: true });
+      }
+    };
+    const handleOnline = () => {
+      if (examDirtyRef.current) {
+        void syncExamDraftsToServer();
+      }
+    };
+
+    const intervalId = setInterval(() => {
+      if (examDirtyRef.current) {
+        void syncExamDraftsToServer();
+      }
+    }, 20_000);
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [examActive, syncExamDraftsToServer]);
 
   async function handleStartExam() {
     if (startingExam) return;
@@ -415,11 +561,7 @@ export default function HomeworkTab({
         Number(data.serverNow)
       );
       setExamSession(session);
-      setRemainingSec(
-        session.finishedAt
-          ? 0
-          : Math.max(0, Math.ceil((session.localEndsAt - Date.now()) / 1000))
-      );
+      setRemainingSec(getRemainingExamSeconds(session));
     } catch {
       alert('Сетевая ошибка при запуске СОР / СОЧ. Попробуй ещё раз.');
     } finally {
@@ -450,6 +592,7 @@ export default function HomeworkTab({
         if (!confirm(msg)) return;
       }
 
+      clearExamSaveTimer();
       finishLockRef.current = true;
       setSubmittingExam(true);
       if (autoByTimer) setExamAutoExpired(true);
@@ -475,16 +618,22 @@ export default function HomeworkTab({
           return;
         }
 
+        if (data.expiredBeyondGrace) {
+          setExamAutoExpired(true);
+        }
+
+        const returnedSubs = (data.submissions as Submission[] | undefined) || [];
         const nextSubmissions: Record<string, Submission> = { ...currentSubs };
         const nextDrafts: Record<string, string> = { ...currentDrafts };
 
-        for (const sub of (data.submissions as Submission[] | undefined) || []) {
+        for (const sub of returnedSubs) {
           nextSubmissions[sub.task_id] = sub;
           nextDrafts[sub.task_id] = sub.answer_text || '';
         }
 
         submissionsRef.current = nextSubmissions;
         draftAnswersRef.current = nextDrafts;
+        examDirtyRef.current = false;
         setSubmissions(nextSubmissions);
         setDraftAnswers(nextDrafts);
         setUnsavedDrafts({});
@@ -497,8 +646,10 @@ export default function HomeworkTab({
         setExamSession(closedSession);
         setRemainingSec(0);
 
-        playSound('celebrate');
-        onHomeworkSubmitted?.();
+        if (returnedSubs.length > 0) {
+          playSound('celebrate');
+          onHomeworkSubmitted?.();
+        }
       } catch (err) {
         console.error('finishExam error:', err);
         finishLockRef.current = false;
@@ -509,7 +660,7 @@ export default function HomeworkTab({
         setSubmittingExam(false);
       }
     },
-    [profileId, topic.id, draftStorageKey, onHomeworkSubmitted]
+    [profileId, topic.id, draftStorageKey, onHomeworkSubmitted, clearExamSaveTimer]
   );
 
   // Живой отсчёт таймера СОР / СОЧ + автоотправка по истечении времени
@@ -517,10 +668,7 @@ export default function HomeworkTab({
     if (!examActive || !examSession) return;
 
     const tick = () => {
-      const left = Math.max(
-        0,
-        Math.ceil((examSession.localEndsAt - Date.now()) / 1000)
-      );
+      const left = getRemainingExamSeconds(examSession);
       setRemainingSec(left);
       if (left <= 0) {
         void finishExam(true);
@@ -533,8 +681,20 @@ export default function HomeworkTab({
   }, [examActive, examSession, finishExam]);
 
   function handleDraftChange(taskId: string, nextValue: string) {
-    if (examLocked) return;
-    setDraftAnswers((prev) => ({ ...prev, [taskId]: nextValue }));
+    if (
+      isSubmissionLockedForEdit(
+        examLocked,
+        isTeacher,
+        submissionsRef.current[taskId]
+      )
+    ) {
+      return;
+    }
+
+    const nextMap = { ...draftAnswersRef.current, [taskId]: nextValue };
+    draftAnswersRef.current = nextMap;
+    setDraftAnswers(nextMap);
+
     setUnsavedDrafts((prev) => {
       const serverVal = submissionsRef.current[taskId]?.answer_text || '';
       const next = { ...prev };
@@ -546,6 +706,10 @@ export default function HomeworkTab({
       writeLocalDrafts(draftStorageKey, next);
       return next;
     });
+
+    if (examActive) {
+      scheduleExamAutosave();
+    }
   }
 
   function clearLocalDraft(taskId: string) {
@@ -563,7 +727,15 @@ export default function HomeworkTab({
       alert('Войди в аккаунт, чтобы решать и отправлять домашние задания.');
       return;
     }
-    if (examLocked) return;
+    if (
+      isSubmissionLockedForEdit(
+        examLocked,
+        isTeacher,
+        submissionsRef.current[taskId]
+      )
+    ) {
+      return;
+    }
 
     setTaskBusy(taskId, true);
     try {
@@ -629,7 +801,15 @@ export default function HomeworkTab({
       alert('Войди в аккаунт, чтобы прикрепить фото тетради.');
       return;
     }
-    if (examLocked) return;
+    if (
+      isSubmissionLockedForEdit(
+        examLocked,
+        isTeacher,
+        submissionsRef.current[taskId]
+      )
+    ) {
+      return;
+    }
 
     setTaskBusy(taskId, true);
     const preparedFile = await compressImageFile(file);
@@ -640,8 +820,7 @@ export default function HomeworkTab({
       return;
     }
 
-    const ext = preparedFile.name.split('.').pop() || 'jpg';
-    const path = `${profile.id}/${taskId}_${Date.now()}.${ext}`;
+    const path = buildSubmissionPhotoPath(profile.id, taskId, preparedFile.name);
 
     const { error: upErr } = await supabase.storage
       .from('student-submissions')
@@ -842,7 +1021,7 @@ export default function HomeworkTab({
           <div>
             🛡️ <strong>Защита СОР / СОЧ активна для учеников:</strong> индивидуальное
             перемешивание заданий и вариантов, серверный таймер{' '}
-            <strong>{examDurationMin} мин</strong>, единая сдача без подбора и отключённый Сократ.
+            <strong>{examDurationMin} мин</strong>, облачный автосейв ответов и отключённый Сократ.
           </div>
           <span className="px-2.5 py-1 rounded-xl bg-white border border-amber-200 text-xs font-extrabold text-amber-800">
             Просмотр учителя
@@ -879,6 +1058,21 @@ export default function HomeworkTab({
             <span className="text-xs font-bold opacity-80 tabular-nums">
               Отвечено: {answeredInExamCount} / {tasks.length}
             </span>
+            {examSaveState === 'saving' && (
+              <span className="text-[11px] font-bold text-indigo-600">
+                ⏳ Сохраняем...
+              </span>
+            )}
+            {examSaveState === 'saved' && (
+              <span className="text-[11px] font-bold text-emerald-700">
+                ☁️ Сохранено
+              </span>
+            )}
+            {examSaveState === 'offline' && (
+              <span className="text-[11px] font-bold text-amber-700">
+                ⚠️ Нет сети (сохранено локально)
+              </span>
+            )}
           </div>
 
           <button
@@ -898,7 +1092,7 @@ export default function HomeworkTab({
           <div className="space-y-1">
             <div className="text-sm sm:text-base font-extrabold text-emerald-950">
               {examAutoExpired
-                ? '⏰ Время вышло — ответы автоматически сохранены!'
+                ? '⏰ Время вышло — попытка СОР / СОЧ завершена!'
                 : '🏁 Работа СОР / СОЧ успешно сдана!'}
             </div>
             <p className="text-xs text-emerald-800">
@@ -947,8 +1141,8 @@ export default function HomeworkTab({
               Готов(а) начать проверочную работу?
             </h3>
             <p className="text-xs sm:text-sm text-slate-600 max-w-lg mx-auto leading-relaxed">
-              После нажатия кнопки запустится серверный таймер. Ответы сохраняются
-              автоматически, а итоговый результат появится сразу после сдачи работы.
+              После нажатия кнопки запустится серверный таймер. Ответы автоматически
+              сохраняются в облаке каждые несколько секунд, а итог появится после сдачи.
             </p>
           </div>
 
@@ -1002,6 +1196,11 @@ export default function HomeworkTab({
             const sub = submissions[hw.id];
             const diff = DIFF_META[hw.difficulty] || DIFF_META.standard;
             const busy = Boolean(busyTasks[hw.id]) || submittingExam;
+            const taskLocked = isSubmissionLockedForEdit(
+              examLocked,
+              isTeacher,
+              sub
+            );
             const hasLocalDraft = hw.id in unsavedDrafts;
             const typeLabel =
               hw.type === 'test'
@@ -1033,7 +1232,7 @@ export default function HomeworkTab({
                         ✓ Ответ записан
                       </span>
                     )}
-                    {!examActive && hasLocalDraft && (
+                    {!examActive && !taskLocked && hasLocalDraft && (
                       <span
                         className="px-2 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-700 text-[10px] font-bold"
                         title="Введённый текст сохранён в браузере и не пропадёт при обновлении страницы"
@@ -1078,7 +1277,7 @@ export default function HomeworkTab({
                           <button
                             key={opt}
                             type="button"
-                            disabled={busy || examLocked}
+                            disabled={busy || taskLocked}
                             onClick={() => {
                               if (examActive) {
                                 playSound('click');
@@ -1118,7 +1317,7 @@ export default function HomeworkTab({
                       value={draftAnswers[hw.id] ?? ''}
                       busy={busy}
                       examMode={examActive || examLocked}
-                      disabled={examLocked}
+                      disabled={taskLocked}
                       onChange={(next) => handleDraftChange(hw.id, next)}
                       onSubmit={() => submitAnswer(hw.id, draftAnswersRef.current[hw.id] || '')}
                     />
@@ -1150,14 +1349,14 @@ export default function HomeworkTab({
                   <div className="space-y-3">
                     <textarea
                       rows={3}
-                      disabled={examLocked}
+                      disabled={taskLocked}
                       value={draftAnswers[hw.id] ?? ''}
                       onChange={(e) => handleDraftChange(hw.id, e.target.value)}
                       placeholder="Напиши ход решения здесь (или прикрепи фото тетради)..."
                       className="w-full p-3.5 text-sm bg-slate-50 border border-slate-200 rounded-2xl focus:outline-none focus:border-indigo-500 disabled:opacity-60"
                     />
 
-                    {!examLocked && (
+                    {!taskLocked && (
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <label className="cursor-pointer inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 transition">
                           📷 {busy ? 'Сжимаем и загружаем...' : 'Прикрепить фото тетради'}

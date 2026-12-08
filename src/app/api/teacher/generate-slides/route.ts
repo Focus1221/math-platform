@@ -1,10 +1,13 @@
 import { NextResponse } from 'next/server';
-import { createServerSupabase } from '@/lib/supabase/server';
-import { createAdminSupabase } from '@/lib/supabase/admin';
+import { requireTeacher } from '@/lib/auth/teacherAccess';
 import { callGemini, extractJsonValues } from '@/lib/ai/gemini';
+import { checkRateLimit } from '@/lib/security/rateLimit';
 import type { LessonSlide, SlideType, SlideVisual } from '@/types/db';
 
 export const maxDuration = 60;
+
+const GEN_SLIDES_LIMIT = 20;
+const GEN_SLIDES_WINDOW_SEC = 3600;
 
 const VALID_TYPES: SlideType[] = [
   'intro',
@@ -103,6 +106,10 @@ const SLIDES_SCHEMA = {
   },
   required: ['slides'],
 };
+
+function escapeTagContent(text: string): string {
+  return text.replace(/</g, '‹').replace(/>/g, '›');
+}
 
 function collectRawSlides(values: unknown[]): unknown[] {
   const list: unknown[] = [];
@@ -281,35 +288,32 @@ function sanitizeSlides(raw: unknown): LessonSlide[] {
 
 export async function POST(request: Request) {
   try {
-    const supabase = await createServerSupabase();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: 'Нужен вход в аккаунт' }, { status: 401 });
+    const ctx = await requireTeacher();
+    if (!ctx) {
+      return NextResponse.json({ error: 'Доступ только для учителя' }, { status: 403 });
     }
 
-    const admin = createAdminSupabase();
-    const { data: me } = await admin
-      .from('profiles')
-      .select('role')
-      .eq('id', user.id)
-      .single();
-
-    if (me?.role !== 'teacher') {
-      return NextResponse.json({ error: 'Доступ только для учителя' }, { status: 403 });
+    const rate = await checkRateLimit(
+      `gen_slides:${ctx.userId}`,
+      GEN_SLIDES_LIMIT,
+      GEN_SLIDES_WINDOW_SEC
+    );
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: 'Превышен часовой лимит генерации презентаций. Попробуйте чуть позже.' },
+        { status: 429 }
+      );
     }
 
     const body = await request.json();
     const topicId = String(body.topicId || '').trim();
-    const extraWish = String(body.extraWish || '').trim();
+    const extraWish = String(body.extraWish || '').trim().slice(0, 500);
 
     if (!topicId) {
       return NextResponse.json({ error: 'Не указан ID темы' }, { status: 400 });
     }
 
-    const { data: topic } = await admin
+    const { data: topic } = await ctx.admin
       .from('topics')
       .select('id, title, section, objectives, value_example, theory_md, sim_type')
       .eq('id', topicId)
@@ -323,6 +327,10 @@ export async function POST(request: Request) {
       ? topic.objectives.join('; ')
       : '';
 
+    const safeWish = escapeTagContent(
+      extraWish || 'Сделай максимально наглядно, интересно и живо, без канцеляризма.'
+    );
+
     const prompt = `Ты — талантливый учитель математики в Казахстане и автор интерактивных уроков в стиле Brilliant.org и Учи.ру.
 Составь ЖИВУЮ, ПОНЯТНУЮ и НАСЫЩЕННУЮ ПОЛЬЗОЙ интерактивную слайд-презентацию из 6–7 слайдов на русском языке.
 
@@ -331,7 +339,10 @@ export async function POST(request: Request) {
 Цели обучения (ЦО): "${objectivesText}"
 Жизненный контекст: "${topic.value_example || ''}"
 Текущий конспект (если есть): "${(topic.theory_md || '').slice(0, 1200)}"
-Пожелание учителя: "${extraWish || 'Сделай максимально наглядно, интересно и живо, без канцеляризма.'}"
+
+<teacher_wish>
+${safeWish}
+</teacher_wish>
 
 Требования к структуре массива "slides":
 1. Слайд 1 (type: "intro"): яркий жизненный заход (жизненная ситуация из Казахстана — тенге, школа, спорт, пицца, поездки), почему тема полезна.
@@ -381,9 +392,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ slides });
   } catch (err) {
     console.error('generate-slides error:', err);
-    const detail = err instanceof Error ? err.message : String(err);
     return NextResponse.json(
-      { error: `Ошибка генерации презентации: ${detail}` },
+      { error: 'Не удалось сгенерировать презентацию. Попробуйте чуть позже.' },
       { status: 500 }
     );
   }

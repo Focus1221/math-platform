@@ -1,9 +1,12 @@
 import { NextResponse } from 'next/server';
-import { createServerSupabase } from '@/lib/supabase/server';
-import { createAdminSupabase } from '@/lib/supabase/admin';
+import { requireTeacher } from '@/lib/auth/teacherAccess';
 import { callGemini, extractJsonValues } from '@/lib/ai/gemini';
+import { checkRateLimit } from '@/lib/security/rateLimit';
 
 export const maxDuration = 60;
+
+const GEN_HW_LIMIT = 25;
+const GEN_HW_WINDOW_SEC = 3600;
 
 interface DraftGenTask {
   type: 'test' | 'input' | 'open';
@@ -45,6 +48,10 @@ const HOMEWORK_SCHEMA = {
   },
   required: ['tasks'],
 };
+
+function escapeTagContent(text: string): string {
+  return text.replace(/</g, '‹').replace(/>/g, '›');
+}
 
 function collectRawTasks(values: unknown[]): unknown[] {
   const list: unknown[] = [];
@@ -124,36 +131,30 @@ function sanitizeTasks(raw: unknown): DraftGenTask[] {
 
 export async function POST(request: Request) {
   try {
-    const supabase = await createServerSupabase();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json(
-        { error: 'Нужен вход в аккаунт' },
-        { status: 401 }
-      );
-    }
-
-    const admin = createAdminSupabase();
-    const { data: me } = await admin
-      .from('profiles')
-      .select('role')
-      .eq('id', user.id)
-      .single();
-
-    if (me?.role !== 'teacher') {
+    const ctx = await requireTeacher();
+    if (!ctx) {
       return NextResponse.json(
         { error: 'Доступ только для учителя' },
         { status: 403 }
       );
     }
 
+    const rate = await checkRateLimit(
+      `gen_hw:${ctx.userId}`,
+      GEN_HW_LIMIT,
+      GEN_HW_WINDOW_SEC
+    );
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: 'Превышен часовой лимит генерации ДЗ. Попробуйте чуть позже.' },
+        { status: 429 }
+      );
+    }
+
     const body = await request.json();
     const topicId = String(body.topicId || '').trim();
     const count = Number(body.count) === 5 ? 5 : 3;
-    const extraWish = String(body.extraWish || '').trim();
+    const extraWish = String(body.extraWish || '').trim().slice(0, 500);
 
     if (!topicId) {
       return NextResponse.json(
@@ -162,7 +163,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const { data: topic } = await admin
+    const { data: topic } = await ctx.admin
       .from('topics')
       .select('id, title, section, objectives, value_example, theory_md')
       .eq('id', topicId)
@@ -176,6 +177,10 @@ export async function POST(request: Request) {
       ? topic.objectives.join('; ')
       : '';
 
+    const safeWish = escapeTagContent(
+      extraWish || 'Сделай интересные, понятные и корректные по математике задачи.'
+    );
+
     const prompt = `Ты — опытный учитель математики в Казахстане. Составь разноуровневый комплект домашнего задания из ${count} задач на русском языке.
 
 Тема урока: "${topic.title}"
@@ -183,7 +188,10 @@ export async function POST(request: Request) {
 Цели обучения (ЦО): "${objectivesText}"
 Жизненный контекст: "${topic.value_example || ''}"
 Конспект: "${(topic.theory_md || '').slice(0, 1000)}"
-Пожелание учителя: "${extraWish || 'Сделай интересные, понятные и корректные по математике задачи.'}"
+
+<teacher_wish>
+${safeWish}
+</teacher_wish>
 
 Состав комплекта из ${count} заданий:
 ${
@@ -229,9 +237,8 @@ ${
     return NextResponse.json({ tasks });
   } catch (err) {
     console.error('generate-homework error:', err);
-    const detail = err instanceof Error ? err.message : String(err);
     return NextResponse.json(
-      { error: `Ошибка генерации ДЗ: ${detail}` },
+      { error: 'Не удалось сгенерировать ДЗ. Попробуйте чуть позже.' },
       { status: 500 }
     );
   }

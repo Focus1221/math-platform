@@ -16,15 +16,18 @@ interface Props {
   cards: PrintableCard[];
 }
 
+const DEFAULT_SITE_URL = (
+  process.env.NEXT_PUBLIC_SITE_URL || 'https://math-platform-pink.vercel.app'
+).replace(/\/+$/, '');
+
 export default function PrintCardsClient({ classroomName, cards }: Props) {
-  const [origin, setOrigin] = useState('https://math-platform-pink.vercel.app');
+  const [origin, setOrigin] = useState(DEFAULT_SITE_URL);
   const [qrMap, setQrMap] = useState<Record<string, string>>({});
 
   useEffect(() => {
     const currentOrigin = window.location.origin;
-    setOrigin(currentOrigin);
-
     let cancelled = false;
+
     async function generateAll() {
       const next: Record<string, string> = {};
       for (const card of cards) {
@@ -39,10 +42,13 @@ export default function PrintCardsClient({ classroomName, cards }: Props) {
           // Игнорируем единичную ошибку генерации
         }
       }
-      if (!cancelled) setQrMap(next);
+      if (!cancelled) {
+        setOrigin(currentOrigin);
+        setQrMap(next);
+      }
     }
 
-    generateAll();
+    void generateAll();
     return () => {
       cancelled = true;
     };

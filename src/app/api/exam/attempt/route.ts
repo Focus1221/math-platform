@@ -4,6 +4,8 @@ import { createAdminSupabase } from '@/lib/supabase/admin';
 import { isHomeworkAnswerMatch } from '@/lib/homework/checkAnswer';
 
 const EXAM_GRACE_MS = 120_000; // 2 минуты запаса на автоотправку при плохом интернете
+const MAX_DRAFT_KEYS = 100;
+const MAX_ANSWER_LEN = 5000;
 
 interface ExamAttemptRow {
   id: string;
@@ -12,10 +14,30 @@ interface ExamAttemptRow {
   started_at: string;
   ends_at: string;
   finished_at: string | null;
+  draft_answers: Record<string, string> | null;
 }
 
 function getExamDurationMinutes(topicTitle: string): number {
   return /соч/i.test(topicTitle) ? 40 : 20;
+}
+
+function sanitizeDraftAnswers(
+  raw: unknown,
+  allowedTaskIds?: Set<string>
+): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, string> = {};
+  let count = 0;
+
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= MAX_DRAFT_KEYS) break;
+    if (typeof v !== 'string') continue;
+    if (allowedTaskIds && !allowedTaskIds.has(k)) continue;
+    result[k] = v.slice(0, MAX_ANSWER_LEN);
+    count++;
+  }
+
+  return result;
 }
 
 async function resolveLegacyFinishedAttempt(
@@ -70,10 +92,14 @@ async function resolveLegacyFinishedAttempt(
         started_at: tsIso,
         ends_at: tsIso,
         finished_at: tsIso,
+        draft_answers: {},
+        updated_at: tsIso,
       },
       { onConflict: 'student_id,topic_id' }
     )
-    .select('id, student_id, topic_id, started_at, ends_at, finished_at')
+    .select(
+      'id, student_id, topic_id, started_at, ends_at, finished_at, draft_answers'
+    )
     .single();
 
   return (created as ExamAttemptRow | null) || null;
@@ -107,7 +133,9 @@ export async function GET(request: Request) {
           .maybeSingle(),
         admin
           .from('exam_attempts')
-          .select('id, student_id, topic_id, started_at, ends_at, finished_at')
+          .select(
+            'id, student_id, topic_id, started_at, ends_at, finished_at, draft_answers'
+          )
           .eq('student_id', user.id)
           .eq('topic_id', topicId)
           .maybeSingle(),
@@ -160,7 +188,12 @@ export async function POST(request: Request) {
 
     const body = await request.json();
     const topicId = String(body.topicId || '').trim();
-    const action = body.action === 'finish' ? 'finish' : 'start';
+    const action =
+      body.action === 'finish'
+        ? 'finish'
+        : body.action === 'save'
+          ? 'save'
+          : 'start';
 
     if (!topicId) {
       return NextResponse.json({ error: 'Не указан ID темы' }, { status: 400 });
@@ -196,7 +229,9 @@ export async function POST(request: Request) {
 
     const { data: existingRow } = await admin
       .from('exam_attempts')
-      .select('id, student_id, topic_id, started_at, ends_at, finished_at')
+      .select(
+        'id, student_id, topic_id, started_at, ends_at, finished_at, draft_answers'
+      )
       .eq('student_id', user.id)
       .eq('topic_id', topicId)
       .maybeSingle();
@@ -231,16 +266,21 @@ export async function POST(request: Request) {
           started_at: startedAt,
           ends_at: endsAt,
           finished_at: null,
+          draft_answers: {},
+          updated_at: startedAt,
         })
-        .select('id, student_id, topic_id, started_at, ends_at, finished_at')
+        .select(
+          'id, student_id, topic_id, started_at, ends_at, finished_at, draft_answers'
+        )
         .single();
 
       if (insErr) {
-        // Защита от двойного клика (гонка уникального индекса 23505)
         if (insErr.code === '23505') {
           const { data: raced } = await admin
             .from('exam_attempts')
-            .select('id, student_id, topic_id, started_at, ends_at, finished_at')
+            .select(
+              'id, student_id, topic_id, started_at, ends_at, finished_at, draft_answers'
+            )
             .eq('student_id', user.id)
             .eq('topic_id', topicId)
             .single();
@@ -258,7 +298,6 @@ export async function POST(request: Request) {
       });
     }
 
-    // 2. ЗАВЕРШЕНИЕ И ПАКЕТНАЯ ПРОВЕРКА СОР / СОЧ
     const attempt = (existingRow as ExamAttemptRow | null) || null;
     if (!attempt) {
       return NextResponse.json(
@@ -275,7 +314,50 @@ export async function POST(request: Request) {
 
     const tasks = taskRows || [];
     const taskIds = tasks.map((t) => String(t.id));
+    const allowedTaskSet = new Set(taskIds);
 
+    // 2. ФОНОВЫЙ АВТОСЕЙВ ЧЕРНОВИКОВ НА СЕРВЕР
+    if (action === 'save') {
+      if (attempt.finished_at) {
+        return NextResponse.json(
+          { error: 'Работа уже сдана', alreadyFinished: true },
+          { status: 409 }
+        );
+      }
+
+      const nowMs = Date.now();
+      const endsAtMs = new Date(attempt.ends_at).getTime();
+      if (Number.isFinite(endsAtMs) && nowMs > endsAtMs + EXAM_GRACE_MS) {
+        return NextResponse.json(
+          { error: 'Время СОР/СОЧ уже истекло', expired: true },
+          { status: 403 }
+        );
+      }
+
+      const prevDrafts = sanitizeDraftAnswers(
+        attempt.draft_answers,
+        allowedTaskSet
+      );
+      const incomingDrafts = sanitizeDraftAnswers(body.answers, allowedTaskSet);
+      const mergedDrafts = { ...prevDrafts, ...incomingDrafts };
+
+      const { error: saveErr } = await admin
+        .from('exam_attempts')
+        .update({
+          draft_answers: mergedDrafts,
+          updated_at: new Date(nowMs).toISOString(),
+        })
+        .eq('id', attempt.id)
+        .is('finished_at', null);
+
+      if (saveErr) {
+        return NextResponse.json({ error: saveErr.message }, { status: 500 });
+      }
+
+      return NextResponse.json({ ok: true, savedAt: nowMs });
+    }
+
+    // 3. ЗАВЕРШЕНИЕ И ПАКЕТНАЯ ПРОВЕРКА СОР / СОЧ
     if (attempt.finished_at) {
       const { data: existingSubs } = taskIds.length
         ? await admin
@@ -297,21 +379,39 @@ export async function POST(request: Request) {
     const endsAtMs = new Date(attempt.ends_at).getTime();
     const expiredBeyondGrace = nowMs > endsAtMs + EXAM_GRACE_MS;
 
-    const rawAnswers: Record<string, string> =
-      body.answers && typeof body.answers === 'object' ? body.answers : {};
+    const savedServerDrafts = sanitizeDraftAnswers(
+      attempt.draft_answers,
+      allowedTaskSet
+    );
+    const incomingAnswers = sanitizeDraftAnswers(body.answers, allowedTaskSet);
 
-    if (!expiredBeyondGrace && taskIds.length > 0) {
-      const [{ data: existingSubs }, { data: keyRows }] = await Promise.all([
-        admin
+    // Если время вышло больше чем на 2 мин — оцениваем только автосохранённые до дедлайна черновики
+    const effectiveAnswers: Record<string, string> = expiredBeyondGrace
+      ? savedServerDrafts
+      : { ...savedServerDrafts, ...incomingAnswers };
+
+    const hasSavedDraftAnswers = Object.values(effectiveAnswers).some(
+      (v) => v.trim().length > 0
+    );
+
+    const { data: existingSubs } = taskIds.length
+      ? await admin
           .from('submissions')
           .select('task_id, status, photo_path, answer_text')
           .eq('student_id', user.id)
-          .in('task_id', taskIds),
-        admin
-          .from('homework_answer_keys')
-          .select('task_id, correct_answer')
-          .in('task_id', taskIds),
-      ]);
+          .in('task_id', taskIds)
+      : { data: [] };
+
+    const hasExistingSubs = (existingSubs || []).length > 0;
+    const shouldGrade =
+      taskIds.length > 0 &&
+      (!expiredBeyondGrace || hasSavedDraftAnswers || hasExistingSubs);
+
+    if (shouldGrade) {
+      const { data: keyRows } = await admin
+        .from('homework_answer_keys')
+        .select('task_id, correct_answer')
+        .in('task_id', taskIds);
 
       const subByTask = new Map(
         (existingSubs || []).map((s) => [String(s.task_id), s])
@@ -338,12 +438,14 @@ export async function POST(request: Request) {
 
         if (existing?.status === 'graded') continue;
 
-        const answerText = String(rawAnswers[tid] ?? '').trim();
-
         if (task.type === 'open') {
           const existingPhoto = existing?.photo_path
             ? String(existing.photo_path)
             : null;
+          const answerText = String(
+            effectiveAnswers[tid] ?? existing?.answer_text ?? ''
+          ).trim();
+
           if (!answerText && !existingPhoto) continue;
 
           upsertRows.push({
@@ -361,6 +463,7 @@ export async function POST(request: Request) {
 
         if (existing?.status === 'checked') continue;
 
+        const answerText = String(effectiveAnswers[tid] ?? '').trim();
         const correctKey = keyByTask.get(tid);
         const isCorrect =
           correctKey !== undefined
@@ -396,10 +499,16 @@ export async function POST(request: Request) {
 
     const { data: closedAttempt, error: closeErr } = await admin
       .from('exam_attempts')
-      .update({ finished_at: finishedIso })
+      .update({
+        finished_at: finishedIso,
+        draft_answers: effectiveAnswers,
+        updated_at: new Date(nowMs).toISOString(),
+      })
       .eq('id', attempt.id)
       .is('finished_at', null)
-      .select('id, student_id, topic_id, started_at, ends_at, finished_at')
+      .select(
+        'id, student_id, topic_id, started_at, ends_at, finished_at, draft_answers'
+      )
       .maybeSingle();
 
     if (closeErr) {
@@ -418,10 +527,12 @@ export async function POST(request: Request) {
       attempt: (closedAttempt as ExamAttemptRow | null) || {
         ...attempt,
         finished_at: finishedIso,
+        draft_answers: effectiveAnswers,
       },
       submissions: finalSubs || [],
       serverNow: Date.now(),
       expiredBeyondGrace,
+      gradedFromSavedDrafts: expiredBeyondGrace && shouldGrade,
     });
   } catch (err) {
     console.error('POST /api/exam/attempt error:', err);

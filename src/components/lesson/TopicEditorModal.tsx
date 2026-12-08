@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import type { Topic } from '@/types/db';
 
@@ -35,7 +35,7 @@ export default function TopicEditorModal({
   onUpdated,
   onDeleted,
 }: Props) {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const [title, setTitle] = useState(topic.title);
   const [quarter, setQuarter] = useState<number>(topic.quarter);
@@ -93,38 +93,32 @@ export default function TopicEditorModal({
   async function handleDelete() {
     if (
       !confirm(
-        `Удалить тему «${topic.title}» вместе с её материалами и домашними заданиями?`
+        `Удалить тему «${topic.title}» вместе с её материалами, домашними заданиями и фото решений учеников?`
       )
     ) {
       return;
     }
     setSaving(true);
 
-    // Очищаем загруженные файлы этой темы в бакете lesson-materials
-    const { data: matRows } = await supabase
-      .from('materials')
-      .select('storage_path')
-      .eq('topic_id', topic.id)
-      .not('storage_path', 'is', null);
+    try {
+      const res = await fetch(
+        `/api/teacher/topics?id=${encodeURIComponent(topic.id)}`,
+        { method: 'DELETE' }
+      );
+      const data = await res.json();
 
-    const storagePaths = (matRows || [])
-      .map((m) => m.storage_path)
-      .filter((p): p is string => typeof p === 'string' && p.length > 0);
+      if (!res.ok) {
+        alert('Ошибка удаления: ' + (data.error || 'Не удалось удалить тему'));
+        return;
+      }
 
-    if (storagePaths.length > 0) {
-      await supabase.storage.from('lesson-materials').remove(storagePaths);
+      onDeleted(topic.id);
+      onClose();
+    } catch {
+      alert('Сетевая ошибка при удалении темы.');
+    } finally {
+      setSaving(false);
     }
-
-    const { error } = await supabase.from('topics').delete().eq('id', topic.id);
-    setSaving(false);
-
-    if (error) {
-      alert('Ошибка удаления: ' + error.message);
-      return;
-    }
-
-    onDeleted(topic.id);
-    onClose();
   }
 
   return (

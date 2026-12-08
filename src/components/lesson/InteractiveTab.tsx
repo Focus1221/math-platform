@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { playSound } from '@/lib/audio/sound';
 import { isSafeHttpUrl } from './MaterialPreviewModal';
@@ -81,8 +81,10 @@ export default function InteractiveTab({
   onMaterialsChanged,
   onProblemSolved,
 }: Props) {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
+  const profileId = profile?.id;
 
+  const [prevTopicId, setPrevTopicId] = useState(topic.id);
   const [activeSim, setActiveSim] = useState<SimId>(() =>
     resolveDefaultSim(topic)
   );
@@ -92,43 +94,44 @@ export default function InteractiveTab({
   const [embedTitle, setEmbedTitle] = useState('');
   const [embedInput, setEmbedInput] = useState('');
 
-  const correctCountRef = useRef(0);
+  // Мгновенный сброс при смене темы без каскадного setState в useEffect
+  if (prevTopicId !== topic.id) {
+    setPrevTopicId(topic.id);
+    setActiveSim(resolveDefaultSim(topic));
+    setCorrectCount(0);
+    setStreak(0);
+  }
+
   const streakRef = useRef(0);
   const completedRef = useRef(isTopicCompleted);
   const activeTopicIdRef = useRef(topic.id);
+  const answeredInTopicRef = useRef(false);
+  const progressSeqRef = useRef(0);
 
   useEffect(() => {
     completedRef.current = isTopicCompleted;
   }, [isTopicCompleted]);
 
+  // Подгружаем стартовые счётчики ученика из БД (не перезаписывая, если ученик уже успел ответить)
   useEffect(() => {
     activeTopicIdRef.current = topic.id;
-  }, [topic.id]);
-
-  // При смене темы подбираем профильный тренажёр и подгружаем счётчик ученика из БД
-  useEffect(() => {
-    setActiveSim(resolveDefaultSim(topic));
-    correctCountRef.current = 0;
+    answeredInTopicRef.current = false;
     streakRef.current = 0;
+    progressSeqRef.current += 1;
 
-    if (!profile) {
-      setCorrectCount(0);
-      setStreak(0);
-      return;
-    }
+    if (!profileId) return;
 
     let cancelled = false;
     supabase
       .from('topic_progress')
       .select('sim_correct_count, sim_streak')
-      .eq('student_id', profile.id)
+      .eq('student_id', profileId)
       .eq('topic_id', topic.id)
       .maybeSingle()
       .then(({ data }) => {
-        if (cancelled) return;
+        if (cancelled || answeredInTopicRef.current) return;
         const nextC = Number(data?.sim_correct_count || 0);
         const nextS = Number(data?.sim_streak || 0);
-        correctCountRef.current = nextC;
         streakRef.current = nextS;
         setCorrectCount(nextC);
         setStreak(nextS);
@@ -137,60 +140,75 @@ export default function InteractiveTab({
     return () => {
       cancelled = true;
     };
-  }, [topic.id, topic.title, topic.sim_type, profile?.id]);
+  }, [supabase, topic.id, profileId]);
 
   async function handleSimResult(isCorrect: boolean) {
     const targetTopicId = topic.id;
-    const nextCorrect = isCorrect
-      ? correctCountRef.current + 1
-      : correctCountRef.current;
-    const nextStreak = isCorrect ? streakRef.current + 1 : 0;
+    answeredInTopicRef.current = true;
+    const requestSeq = ++progressSeqRef.current;
 
-    correctCountRef.current = nextCorrect;
-    streakRef.current = nextStreak;
-    setCorrectCount(nextCorrect);
-    setStreak(nextStreak);
+    const optimisticStreak = isCorrect ? streakRef.current + 1 : 0;
+    streakRef.current = optimisticStreak;
+    setCorrectCount((prev) => (isCorrect ? prev + 1 : prev));
+    setStreak(optimisticStreak);
 
     if (isCorrect) {
-      playSound(nextStreak > 0 && nextStreak % 5 === 0 ? 'celebrate' : 'success');
+      playSound(
+        optimisticStreak > 0 && optimisticStreak % 5 === 0
+          ? 'celebrate'
+          : 'success'
+      );
     } else {
       playSound('error');
     }
 
-    if (!profile) return;
+    if (!profileId) return;
 
-    // 1. Сначала фиксируем прогресс тренажёра в БД, чтобы серверная геймификация видела актуальный sim_correct_count
-    const { error: upsertErr } = await supabase.from('topic_progress').upsert(
-      {
-        student_id: profile.id,
-        topic_id: targetTopicId,
-        completed: completedRef.current,
-        sim_correct_count: nextCorrect,
-        sim_streak: nextStreak,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'student_id,topic_id' }
-    );
+    try {
+      // 1. Атомарно инкрементируем счётчики на сервере через Postgres RPC
+      const res = await fetch('/api/simulators/progress', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          topicId: targetTopicId,
+          isCorrect,
+        }),
+      });
 
-    if (upsertErr || !isCorrect || activeTopicIdRef.current !== targetTopicId) {
-      return;
-    }
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        nextCorrect?: number;
+        nextStreak?: number;
+      };
 
-    // 2. Теперь запускаем геймификацию и, если выполнены все звёзды, сохраняем completed = true
-    const autoCompletedNow = Boolean(onProblemSolved?.(nextCorrect));
-    if (autoCompletedNow && !completedRef.current) {
-      completedRef.current = true;
-      await supabase.from('topic_progress').upsert(
-        {
-          student_id: profile.id,
-          topic_id: targetTopicId,
-          completed: true,
-          sim_correct_count: correctCountRef.current,
-          sim_streak: streakRef.current,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'student_id,topic_id' }
-      );
+      if (activeTopicIdRef.current !== targetTopicId) return;
+
+      const authoritativeCorrect = Number(data.nextCorrect ?? 0);
+      const authoritativeStreak = Number(data.nextStreak ?? 0);
+
+      if (requestSeq === progressSeqRef.current) {
+        streakRef.current = authoritativeStreak;
+        setCorrectCount(authoritativeCorrect);
+        setStreak(authoritativeStreak);
+      }
+
+      if (!isCorrect) return;
+
+      // 2. Теперь запускаем серверную геймификацию (она уже видит актуальный sim_correct_count)
+      const autoCompletedNow = Boolean(onProblemSolved?.(authoritativeCorrect));
+      if (autoCompletedNow && !completedRef.current) {
+        completedRef.current = true;
+        await supabase
+          .from('topic_progress')
+          .update({
+            completed: true,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('student_id', profileId)
+          .eq('topic_id', targetTopicId);
+      }
+    } catch (err) {
+      console.error('InteractiveTab progress save error:', err);
     }
   }
 

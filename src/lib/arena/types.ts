@@ -108,6 +108,7 @@ export interface ArenaHitFeedItem {
 
 export interface ArenaRoomState {
   code: string;
+  hostToken?: string;
   mode: ArenaMode;
   phase: ArenaPhase;
   generatorId: string;
@@ -152,7 +153,22 @@ export interface PlayerMissPayload {
 }
 
 export function generateArenaCode(): string {
-  return String(Math.floor(1000 + Math.random() * 9000));
+  const range = 9000;
+  const maxValid = Math.floor(0x100000000 / range) * range;
+  const buf = new Uint32Array(1);
+
+  while (true) {
+    globalThis.crypto.getRandomValues(buf);
+    if (buf[0] < maxValid) {
+      return String(1000 + (buf[0] % range));
+    }
+  }
+}
+
+export function generateHostToken(): string {
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 export function pickBossForQuarter(quarter?: number): ArenaBossDef {

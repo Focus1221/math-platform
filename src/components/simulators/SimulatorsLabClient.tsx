@@ -104,7 +104,7 @@ export default function SimulatorsLabClient({
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
           if (isCorrect && data?.topicId) {
-            reportPracticeSolved(data.topicId, data.nextCorrect);
+            reportPracticeSolved(data.topicId);
           }
         })
         .catch(() => {});

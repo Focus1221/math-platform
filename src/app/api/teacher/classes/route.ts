@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import {
   assertTeacherOwnsClassroom,
@@ -6,7 +7,7 @@ import {
 } from '@/lib/auth/teacherAccess';
 
 function generateJoinCode(grade: number) {
-  const num = Math.floor(1000 + Math.random() * 9000);
+  const num = randomInt(1000, 10000);
   return `${grade}KL-${num}`;
 }
 
@@ -68,11 +69,11 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: 'Не указан ученик' }, { status: 400 });
   }
 
+  // Управлять можно строго учениками, которые уже состоят в классах этого учителя
   const student = await canTeacherManageStudent(
     ctx.admin,
     ctx.userId,
-    studentId,
-    { allowUnassigned: true }
+    studentId
   );
   if (!student) {
     return NextResponse.json(
@@ -97,6 +98,12 @@ export async function PATCH(request: Request) {
     nextGradeNumber = cls.grade_number;
   }
 
+  const { data: prevProfile } = await ctx.admin
+    .from('profiles')
+    .select('classroom_id, class_name, grade_number')
+    .eq('id', studentId)
+    .maybeSingle();
+
   const { error } = await ctx.admin
     .from('profiles')
     .update({
@@ -120,6 +127,17 @@ export async function PATCH(request: Request) {
     .eq('student_id', studentId);
 
   if (cardErr) {
+    if (prevProfile) {
+      await ctx.admin
+        .from('profiles')
+        .update({
+          classroom_id: prevProfile.classroom_id,
+          class_name: prevProfile.class_name,
+          grade_number: prevProfile.grade_number,
+        })
+        .eq('id', studentId)
+        .eq('role', 'student');
+    }
     return NextResponse.json({ error: cardErr.message }, { status: 500 });
   }
 

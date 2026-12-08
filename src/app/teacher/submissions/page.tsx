@@ -217,21 +217,20 @@ async function SubmissionsContent() {
 
   const classrooms = (classroomsData as ReviewClassroom[] | null) || [];
   const ownedClassIds = classrooms.map((c) => c.id);
-  const classroomOrFilter =
-    ownedClassIds.length > 0
-      ? `classroom_id.is.null,classroom_id.in.(${ownedClassIds.join(',')})`
-      : null;
 
-  const profiles = await fetchAllPages<RawProfileRow>((from, to) => {
-    const q = admin
+  if (ownedClassIds.length === 0) {
+    return <SubmissionsReviewClient classrooms={classrooms} initialItems={[]} />;
+  }
+
+  const profiles = await fetchAllPages<RawProfileRow>((from, to) =>
+    admin
       .from('profiles')
       .select('id, full_name, classroom_id')
-      .eq('role', 'student');
-    const filtered = classroomOrFilter
-      ? q.or(classroomOrFilter)
-      : q.is('classroom_id', null);
-    return filtered.order('id').range(from, to);
-  });
+      .eq('role', 'student')
+      .in('classroom_id', ownedClassIds)
+      .order('id')
+      .range(from, to)
+  );
 
   const allowedStudentIds = profiles.map((p) => p.id);
   if (allowedStudentIds.length === 0) {

@@ -5,51 +5,130 @@ import {
   type AdminClient,
 } from '@/lib/auth/teacherAccess';
 import {
-  STUDENT_EMAIL_DOMAIN,
   buildBaseLogin,
   generatePinCode,
   studentLoginToEmail,
   studentPinToPassword,
 } from '@/lib/auth/studentLogin';
 
-async function collectUsedLogins(admin: AdminClient): Promise<Set<string>> {
-  const used = new Set<string>();
-  const pageSize = 1000;
+export const maxDuration = 60;
 
-  let from = 0;
-  while (true) {
+const BATCH_SIZE = 6;
+
+interface PlannedStudent {
+  fullName: string;
+  baseLogin: string;
+  login: string;
+  pin: string;
+}
+
+interface CreatedAuthStudent {
+  id: string;
+  full_name: string;
+  email: string;
+  classroom_id: string;
+  login_username: string;
+  pin_code: string;
+}
+
+async function collectUsedLoginsByPrefixes(
+  admin: AdminClient,
+  baseLogins: string[]
+): Promise<Set<string>> {
+  const used = new Set<string>();
+  const uniquePrefixes = Array.from(
+    new Set(baseLogins.map((b) => b.replace(/[^a-z0-9]/g, '')).filter(Boolean))
+  );
+
+  for (let i = 0; i < uniquePrefixes.length; i += 20) {
+    const chunk = uniquePrefixes.slice(i, i + 20);
+    const orFilter = chunk.map((p) => `login_username.ilike.${p}%`).join(',');
     const { data } = await admin
       .from('student_access_cards')
       .select('login_username')
-      .range(from, from + pageSize - 1);
+      .or(orFilter)
+      .limit(1000);
 
-    const batch = data || [];
-    for (const c of batch) {
-      if (c.login_username) used.add(String(c.login_username).toLowerCase());
-    }
-    if (batch.length < pageSize) break;
-    from += pageSize;
-  }
-
-  const suffix = `@${STUDENT_EMAIL_DOMAIN}`;
-  let page = 1;
-  while (true) {
-    const { data } = await admin.auth.admin.listUsers({
-      page,
-      perPage: pageSize,
-    });
-    const users = data?.users || [];
-    for (const u of users) {
-      const email = (u.email || '').toLowerCase();
-      if (email.endsWith(suffix)) {
-        used.add(email.slice(0, -suffix.length));
+    for (const row of data || []) {
+      if (row.login_username) {
+        used.add(String(row.login_username).toLowerCase());
       }
     }
-    if (users.length < pageSize) break;
-    page++;
   }
 
   return used;
+}
+
+function isDuplicateEmailError(message?: string): boolean {
+  if (!message) return false;
+  const lower = message.toLowerCase();
+  return (
+    lower.includes('already been registered') ||
+    lower.includes('already exists') ||
+    lower.includes('duplicate')
+  );
+}
+
+async function createAuthAccountWithRetry(
+  admin: AdminClient,
+  plan: PlannedStudent,
+  classroomId: string,
+  usedLogins: Set<string>
+): Promise<
+  | { ok: true; student: CreatedAuthStudent }
+  | { ok: false; name: string; reason: string }
+> {
+  let currentLogin = plan.login;
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const email = studentLoginToEmail(currentLogin);
+    const password = studentPinToPassword(plan.pin);
+
+    const { data: authData, error: authErr } =
+      await admin.auth.admin.createUser({
+        email,
+        password,
+        email_confirm: true,
+        user_metadata: { full_name: plan.fullName },
+      });
+
+    if (!authErr && authData.user) {
+      return {
+        ok: true,
+        student: {
+          id: authData.user.id,
+          full_name: plan.fullName,
+          email,
+          classroom_id: classroomId,
+          login_username: currentLogin,
+          pin_code: plan.pin,
+        },
+      };
+    }
+
+    if (isDuplicateEmailError(authErr?.message) && attempt < 3) {
+      usedLogins.add(currentLogin);
+      let suffix = 2;
+      while (usedLogins.has(`${plan.baseLogin}${suffix}`)) {
+        suffix++;
+      }
+      currentLogin = `${plan.baseLogin}${suffix}`;
+      usedLogins.add(currentLogin);
+      continue;
+    }
+
+    return {
+      ok: false,
+      name: plan.fullName,
+      reason: authErr?.message || 'Ошибка создания аккаунта',
+    };
+  }
+
+  return {
+    ok: false,
+    name: plan.fullName,
+    reason: 'Не удалось подобрать свободный логин',
+  };
 }
 
 export async function POST(request: Request) {
@@ -96,20 +175,11 @@ export async function POST(request: Request) {
       );
     }
 
-    const usedLogins = await collectUsedLogins(ctx.admin);
+    const baseLogins = names.map((n) => buildBaseLogin(n, classroom.name));
+    const usedLogins = await collectUsedLoginsByPrefixes(ctx.admin, baseLogins);
 
-    const created: {
-      id: string;
-      full_name: string;
-      email: string;
-      classroom_id: string;
-      login_username: string;
-      pin_code: string;
-    }[] = [];
-    const failed: { name: string; reason: string }[] = [];
-
-    for (const fullName of names) {
-      const base = buildBaseLogin(fullName, classroom.name);
+    const planned: PlannedStudent[] = names.map((fullName, idx) => {
+      const base = baseLogins[idx];
       let login = base;
       let suffix = 2;
       while (usedLogins.has(login)) {
@@ -118,70 +188,84 @@ export async function POST(request: Request) {
       }
       usedLogins.add(login);
 
-      const pin = generatePinCode();
-      const email = studentLoginToEmail(login);
-      const password = studentPinToPassword(pin);
+      return {
+        fullName,
+        baseLogin: base,
+        login,
+        pin: generatePinCode(),
+      };
+    });
 
-      const { data: authData, error: authErr } =
-        await ctx.admin.auth.admin.createUser({
-          email,
-          password,
-          email_confirm: true,
-          user_metadata: { full_name: fullName },
-        });
+    const createdAuth: CreatedAuthStudent[] = [];
+    const failed: { name: string; reason: string }[] = [];
 
-      if (authErr || !authData.user) {
-        failed.push({
-          name: fullName,
-          reason: authErr?.message || 'Ошибка создания',
-        });
-        continue;
-      }
+    for (let i = 0; i < planned.length; i += BATCH_SIZE) {
+      const batch = planned.slice(i, i + BATCH_SIZE);
+      const settled = await Promise.allSettled(
+        batch.map((item) =>
+          createAuthAccountWithRetry(ctx.admin, item, classroom.id, usedLogins)
+        )
+      );
 
-      const studentId = authData.user.id;
-
-      const { error: profErr } = await ctx.admin.from('profiles').upsert({
-        id: studentId,
-        full_name: fullName,
-        role: 'student',
-        grade_number: classroom.grade_number,
-        class_name: classroom.name,
-        classroom_id: classroom.id,
-      });
-
-      if (profErr) {
-        await ctx.admin.auth.admin.deleteUser(studentId);
-        failed.push({ name: fullName, reason: profErr.message });
-        continue;
-      }
-
-      const { error: cardErr } = await ctx.admin
-        .from('student_access_cards')
-        .upsert({
-          student_id: studentId,
-          classroom_id: classroom.id,
-          login_username: login,
-          pin_code: pin,
-          updated_at: new Date().toISOString(),
-        });
-
-      if (cardErr) {
-        await ctx.admin.auth.admin.deleteUser(studentId);
-        failed.push({ name: fullName, reason: cardErr.message });
-        continue;
-      }
-
-      created.push({
-        id: studentId,
-        full_name: fullName,
-        email,
-        classroom_id: classroom.id,
-        login_username: login,
-        pin_code: pin,
+      settled.forEach((res, idx) => {
+        if (res.status === 'fulfilled') {
+          if (res.value.ok) {
+            createdAuth.push(res.value.student);
+          } else {
+            failed.push({ name: res.value.name, reason: res.value.reason });
+          }
+        } else {
+          failed.push({
+            name: batch[idx].fullName,
+            reason: 'Сетевая ошибка при создании аккаунта',
+          });
+        }
       });
     }
 
-    return NextResponse.json({ created, failed });
+    if (createdAuth.length === 0) {
+      return NextResponse.json({ created: [], failed });
+    }
+
+    const nowIso = new Date().toISOString();
+    const profileRows = createdAuth.map((st) => ({
+      id: st.id,
+      full_name: st.full_name,
+      role: 'student',
+      grade_number: classroom.grade_number,
+      class_name: classroom.name,
+      classroom_id: classroom.id,
+    }));
+
+    const cardRows = createdAuth.map((st) => ({
+      student_id: st.id,
+      classroom_id: classroom.id,
+      login_username: st.login_username,
+      pin_code: st.pin_code,
+      updated_at: nowIso,
+    }));
+
+    const { error: profErr } = await ctx.admin.from('profiles').upsert(profileRows);
+    const { error: cardErr } = profErr
+      ? { error: null }
+      : await ctx.admin.from('student_access_cards').upsert(cardRows);
+
+    if (profErr || cardErr) {
+      await Promise.allSettled(
+        createdAuth.map((st) => ctx.admin.auth.admin.deleteUser(st.id))
+      );
+      return NextResponse.json(
+        {
+          error:
+            profErr?.message ||
+            cardErr?.message ||
+            'Не удалось сохранить профили и PIN-карточки',
+        },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({ created: createdAuth, failed });
   } catch (err) {
     console.error('bulk-students error:', err);
     return NextResponse.json(

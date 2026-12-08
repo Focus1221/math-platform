@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import {
   canTeacherManageStudent,
@@ -29,12 +30,14 @@ export async function POST(request: Request) {
 
     const { data: card } = await ctx.admin
       .from('student_access_cards')
-      .select('student_id, login_username')
+      .select('student_id, login_username, pin_code')
       .eq('student_id', studentId)
       .maybeSingle();
 
     if (card) {
+      const oldPin = card.pin_code ? String(card.pin_code) : null;
       const newPin = generatePinCode();
+
       const { error } = await ctx.admin.auth.admin.updateUserById(studentId, {
         password: studentPinToPassword(newPin),
       });
@@ -49,6 +52,11 @@ export async function POST(request: Request) {
         .eq('student_id', studentId);
 
       if (cardErr) {
+        if (oldPin) {
+          await ctx.admin.auth.admin.updateUserById(studentId, {
+            password: studentPinToPassword(oldPin),
+          });
+        }
         return NextResponse.json({ error: cardErr.message }, { status: 500 });
       }
 
@@ -61,7 +69,7 @@ export async function POST(request: Request) {
       });
     }
 
-    const tempPassword = `math-${Math.floor(1000 + Math.random() * 9000)}`;
+    const tempPassword = `math-${randomInt(1000, 10000)}`;
     const { error } = await ctx.admin.auth.admin.updateUserById(studentId, {
       password: tempPassword,
     });

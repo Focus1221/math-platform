@@ -1,13 +1,12 @@
 import { NextResponse } from 'next/server';
 import { createServerSupabase } from '@/lib/supabase/server';
 import { createAdminSupabase } from '@/lib/supabase/admin';
-import { ALL_GENERATORS } from '@/lib/math/generators';
+import { getGeneratorTopicMeta } from '@/lib/math/generators';
 
-function parseOrderIndexFromGenerator(generatorId: string): number | null {
-  const entry = ALL_GENERATORS[generatorId];
-  if (!entry) return null;
-  const match = entry.title.match(/^\s*(\d+)\./);
-  return match ? Number(match[1]) : null;
+interface SimProgressRpcRow {
+  sim_correct_count?: number;
+  sim_streak?: number;
+  completed?: boolean;
 }
 
 export async function POST(request: Request) {
@@ -23,120 +22,129 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json();
+    const explicitTopicId = body.topicId ? String(body.topicId).trim() : '';
     const simId = String(body.simId || 'generator').trim();
     const generatorId = body.generatorId ? String(body.generatorId).trim() : '';
     const isCorrect = Boolean(body.isCorrect);
 
     const admin = createAdminSupabase();
+    let resolvedTopicId: string | null = null;
 
-    // Определяем целевой курс по классу ученика (по умолчанию 5 класс)
-    const { data: prof } = await admin
-      .from('profiles')
-      .select('grade_number')
-      .eq('id', user.id)
-      .maybeSingle();
+    // 1. Если передан конкретный topicId (из урока) — проверяем его существование
+    if (explicitTopicId) {
+      const { data: foundTopic } = await admin
+        .from('topics')
+        .select('id')
+        .eq('id', explicitTopicId)
+        .maybeSingle();
 
-    const targetGrade = Number(prof?.grade_number || 5);
-    let { data: course } = await admin
-      .from('courses')
-      .select('id')
-      .eq('grade_number', targetGrade)
-      .order('id', { ascending: true })
-      .limit(1)
-      .maybeSingle();
+      if (!foundTopic) {
+        return NextResponse.json({ error: 'Тема не найдена' }, { status: 404 });
+      }
+      resolvedTopicId = String(foundTopic.id);
+    } else {
+      // 2. Из отдельной лаборатории /simulators определяем курс по метаданным генератора или классу ученика
+      const generatorMeta =
+        simId === 'generator' && generatorId
+          ? getGeneratorTopicMeta(generatorId)
+          : null;
 
-    if (!course) {
-      const { data: firstCourse } = await admin
+      let targetGrade = generatorMeta?.gradeNumber ?? null;
+      if (targetGrade === null) {
+        const { data: prof } = await admin
+          .from('profiles')
+          .select('grade_number')
+          .eq('id', user.id)
+          .maybeSingle();
+        targetGrade = Number(prof?.grade_number || 5);
+      }
+
+      let { data: course } = await admin
         .from('courses')
         .select('id')
-        .order('grade_number', { ascending: true })
+        .eq('grade_number', targetGrade)
+        .order('id', { ascending: true })
         .limit(1)
         .maybeSingle();
-      course = firstCourse;
-    }
 
-    if (!course) {
-      return NextResponse.json({ ok: true, skipped: true });
-    }
+      if (!course) {
+        const { data: firstCourse } = await admin
+          .from('courses')
+          .select('id')
+          .order('grade_number', { ascending: true })
+          .limit(1)
+          .maybeSingle();
+        course = firstCourse;
+      }
 
-    let topic: { id: string } | null = null;
+      if (!course) {
+        return NextResponse.json({ ok: true, skipped: true });
+      }
 
-    // 1. Для генератора задач привязываем прогресс точно к выбранной теме по order_index
-    if (simId === 'generator' && generatorId) {
-      const orderIdx = parseOrderIndexFromGenerator(generatorId);
-      if (orderIdx !== null) {
+      if (generatorMeta) {
         const { data: byOrder } = await admin
           .from('topics')
           .select('id')
           .eq('course_id', course.id)
-          .eq('order_index', orderIdx)
+          .eq('order_index', generatorMeta.orderIndex)
           .limit(1)
           .maybeSingle();
-        topic = byOrder;
+        if (byOrder) resolvedTopicId = String(byOrder.id);
+      }
+
+      if (!resolvedTopicId) {
+        const targetSimType = simId === 'generator' ? 'arithmetic' : simId;
+        const { data: bySim } = await admin
+          .from('topics')
+          .select('id')
+          .eq('course_id', course.id)
+          .eq('sim_type', targetSimType)
+          .order('order_index', { ascending: true })
+          .limit(1)
+          .maybeSingle();
+        if (bySim) resolvedTopicId = String(bySim.id);
+      }
+
+      if (!resolvedTopicId) {
+        const { data: fallback } = await admin
+          .from('topics')
+          .select('id')
+          .eq('course_id', course.id)
+          .order('order_index', { ascending: true })
+          .limit(1)
+          .maybeSingle();
+        if (fallback) resolvedTopicId = String(fallback.id);
       }
     }
 
-    // 2. Для визуальных песочниц ищем профильную тему внутри курса ученика
-    if (!topic) {
-      const targetSimType = simId === 'generator' ? 'arithmetic' : simId;
-      const { data: bySim } = await admin
-        .from('topics')
-        .select('id')
-        .eq('course_id', course.id)
-        .eq('sim_type', targetSimType)
-        .order('order_index', { ascending: true })
-        .limit(1)
-        .maybeSingle();
-      topic = bySim;
-    }
-
-    if (!topic) {
-      const { data: fallback } = await admin
-        .from('topics')
-        .select('id')
-        .eq('course_id', course.id)
-        .order('order_index', { ascending: true })
-        .limit(1)
-        .maybeSingle();
-      topic = fallback;
-    }
-
-    if (!topic) {
+    if (!resolvedTopicId) {
       return NextResponse.json({ ok: true, skipped: true });
     }
 
-    const { data: existing } = await admin
-      .from('topic_progress')
-      .select('completed, sim_correct_count, sim_streak')
-      .eq('student_id', user.id)
-      .eq('topic_id', topic.id)
-      .maybeSingle();
-
-    const nextCorrect =
-      Number(existing?.sim_correct_count || 0) + (isCorrect ? 1 : 0);
-    const nextStreak = isCorrect ? Number(existing?.sim_streak || 0) + 1 : 0;
-
-    const { error } = await admin.from('topic_progress').upsert(
+    const { data: rpcData, error: rpcErr } = await admin.rpc(
+      'increment_topic_sim_progress',
       {
-        student_id: user.id,
-        topic_id: topic.id,
-        completed: Boolean(existing?.completed),
-        sim_correct_count: nextCorrect,
-        sim_streak: nextStreak,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'student_id,topic_id' }
+        p_student_id: user.id,
+        p_topic_id: resolvedTopicId,
+        p_is_correct: isCorrect,
+      }
     );
 
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+    if (rpcErr) {
+      console.error('increment_topic_sim_progress RPC error:', rpcErr);
+      return NextResponse.json({ error: rpcErr.message }, { status: 500 });
     }
+
+    const row = (
+      Array.isArray(rpcData) ? rpcData[0] : rpcData
+    ) as SimProgressRpcRow | null;
 
     return NextResponse.json({
       ok: true,
-      topicId: topic.id,
-      nextCorrect,
-      nextStreak,
+      topicId: resolvedTopicId,
+      nextCorrect: Number(row?.sim_correct_count ?? 0),
+      nextStreak: Number(row?.sim_streak ?? 0),
+      completed: Boolean(row?.completed),
     });
   } catch (err) {
     console.error('simulators/progress error:', err);

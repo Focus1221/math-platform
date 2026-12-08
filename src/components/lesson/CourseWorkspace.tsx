@@ -105,7 +105,7 @@ export default function CourseWorkspace({
   initialTopicId,
   initialTab,
 }: Props) {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const isTeacher = profile?.role === 'teacher';
 
   const [topics, setTopics] = useState<Topic[]>(initialTopics);
@@ -290,10 +290,7 @@ export default function CourseWorkspace({
       // Игнорируем ограничения приватного режима
     }
   }, [
-    activeTopic?.id,
-    activeTopic?.title,
-    activeTopic?.order_index,
-    activeTopic?.quarter,
+    activeTopic,
     activeTab,
     course.id,
     course.title,
@@ -354,7 +351,7 @@ export default function CourseWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [activeTopic?.id]);
+  }, [activeTopic, supabase]);
 
   useEffect(() => {
     if (!teacherMode && activeTab === 'passport') {
@@ -441,7 +438,7 @@ export default function CourseWorkspace({
     if (becameDone) {
       setConfettiKey((k) => k + 1);
     }
-    reportPracticeSolved(activeTopic.id, totalSolved);
+    reportPracticeSolved(activeTopic.id);
 
     const hasSlides =
       Boolean(current?.slides_done) || slidesDoneIds.includes(activeTopic.id);

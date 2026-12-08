@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { createClient } from '@/lib/supabase/client';
 import { playSound } from '@/lib/audio/sound';
@@ -51,9 +51,48 @@ const KIND_META: Record<string, { label: string; icon: string; cls: string }> = 
   },
 };
 
+const MAX_MATERIAL_BYTES = 15 * 1024 * 1024; // 15 МБ
+const ALLOWED_MATERIAL_EXTS = new Set([
+  'pdf',
+  'ppt',
+  'pptx',
+  'doc',
+  'docx',
+  'xls',
+  'xlsx',
+  'png',
+  'jpg',
+  'jpeg',
+  'webp',
+]);
+const BLOCKED_MIMES = new Set([
+  'image/svg+xml',
+  'text/html',
+  'application/xhtml+xml',
+  'text/javascript',
+  'application/javascript',
+  'text/xml',
+  'application/xml',
+]);
+
+function validateMaterialFile(f: File): string | null {
+  if (f.size > MAX_MATERIAL_BYTES) {
+    return 'Файл слишком большой (максимум 15 МБ).';
+  }
+  const ext = (f.name.split('.').pop() || '').toLowerCase();
+  if (!ext || !ALLOWED_MATERIAL_EXTS.has(ext)) {
+    return 'Разрешены только PDF, PPTX, DOCX, XLSX и изображения PNG/JPG/WEBP.';
+  }
+  if (f.type && BLOCKED_MIMES.has(f.type.toLowerCase())) {
+    return 'Этот тип файла запрещён из соображений безопасности.';
+  }
+  return null;
+}
+
 function buildMaterialStoragePath(topicId: string, fileName: string): string {
-  const ext = fileName.split('.').pop() || 'bin';
-  return `${topicId}/${Date.now()}.${ext}`;
+  const rawExt = (fileName.split('.').pop() || '').toLowerCase();
+  const safeExt = ALLOWED_MATERIAL_EXTS.has(rawExt) ? rawExt : 'pdf';
+  return `${topicId}/${Date.now()}.${safeExt}`;
 }
 
 export default function TheoryTab({
@@ -66,7 +105,7 @@ export default function TheoryTab({
   onSlidesCompleted,
   onGoToPractice,
 }: Props) {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const hasLiveScenes = Boolean(detectScenePack(topic));
   const [showTextNotes, setShowTextNotes] = useState(false);
@@ -124,6 +163,14 @@ export default function TheoryTab({
       return;
     }
 
+    if (file) {
+      const validationErr = validateMaterialFile(file);
+      if (validationErr) {
+        alert(validationErr);
+        return;
+      }
+    }
+
     setUploading(true);
 
     let storagePath: string | null = null;
@@ -134,7 +181,9 @@ export default function TheoryTab({
       const safePath = buildMaterialStoragePath(topic.id, file.name);
       const { error: upErr } = await supabase.storage
         .from('lesson-materials')
-        .upload(safePath, file);
+        .upload(safePath, file, {
+          contentType: file.type || undefined,
+        });
 
       if (upErr) {
         alert('Ошибка загрузки файла: ' + upErr.message);
@@ -171,6 +220,9 @@ export default function TheoryTab({
       setDesc('');
       setFile(null);
     } else if (error) {
+      if (storagePath) {
+        await supabase.storage.from('lesson-materials').remove([storagePath]);
+      }
       alert('Ошибка добавления материала: ' + error.message);
     }
     setUploading(false);
@@ -186,7 +238,6 @@ export default function TheoryTab({
     }
   }
 
-  // Если материалов нет и не включён редактор — отдаём всю ширину под урок
   const hideEmptyMaterials = !canEdit && visibleMaterials.length === 0;
   const showingLiveScene = hasLiveScenes && !canEdit && !showTextNotes;
 
@@ -198,7 +249,6 @@ export default function TheoryTab({
           hideEmptyMaterials ? 'lg:col-span-3' : 'lg:col-span-2'
         } space-y-3`}
       >
-        {/* Переключатель «Живой разбор / Шпаргалка» (только для тем с живыми сценами) */}
         {hasLiveScenes && !canEdit && (
           <div className="flex items-center justify-between gap-2">
             <div className="inline-flex p-1 rounded-2xl bg-white border border-slate-200 shadow-2xs">
@@ -419,7 +469,20 @@ export default function TheoryTab({
               />
               <input
                 type="file"
-                onChange={(e) => setFile(e.target.files?.[0] || null)}
+                accept=".pdf,.ppt,.pptx,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.webp"
+                onChange={(e) => {
+                  const chosen = e.target.files?.[0] || null;
+                  if (chosen) {
+                    const err = validateMaterialFile(chosen);
+                    if (err) {
+                      alert(err);
+                      e.target.value = '';
+                      setFile(null);
+                      return;
+                    }
+                  }
+                  setFile(chosen);
+                }}
                 className="w-full text-[11px] text-slate-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:text-indigo-700 file:font-semibold"
               />
               <textarea

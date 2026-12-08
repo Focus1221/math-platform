@@ -93,7 +93,7 @@ export default function CourseListClient({
   initialTopics = [],
   profile,
 }: Props) {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const isTeacher = profile?.role === 'teacher';
 
   const [courses, setCourses] = useState<Course[]>(initialCourses);

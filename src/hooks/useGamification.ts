@@ -66,11 +66,7 @@ export function useGamification(enabled = true) {
   }, [enabled]);
 
   const recordAction = useCallback(
-    async (
-      topicId: string,
-      action: ActionType,
-      extra?: { solvedDelta?: number; solvedTotal?: number }
-    ) => {
+    async (topicId: string, action: ActionType) => {
       if (!enabled || !topicId) return;
 
       const current = starsMapRef.current[topicId];
@@ -81,11 +77,7 @@ export function useGamification(enabled = true) {
         const res = await fetch('/api/student/gamification', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            topicId,
-            action,
-            ...extra,
-          }),
+          body: JSON.stringify({ topicId, action }),
         });
         if (!res.ok) return;
 
@@ -131,12 +123,7 @@ export function useGamification(enabled = true) {
   );
 
   const reportPracticeSolved = useCallback(
-    (topicId: string, solvedTotal?: number) =>
-      recordAction(
-        topicId,
-        'practice_solved',
-        solvedTotal !== undefined ? { solvedTotal } : { solvedDelta: 1 }
-      ),
+    (topicId: string) => recordAction(topicId, 'practice_solved'),
     [recordAction]
   );
 

@@ -15,6 +15,7 @@ import {
   calcAccuracy,
   formatArenaTimer,
   generateArenaCode,
+  generateHostToken,
   getBossStage,
   pickBossForGenerator,
   pickBossForQuarter,
@@ -34,6 +35,10 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 interface Props {
   onExit: () => void;
 }
+
+const MAX_ARENA_PLAYERS = 60;
+const PLAYER_HIT_COOLDOWN_MS = 900;
+const PLAYER_MISS_COOLDOWN_MS = 1200;
 
 const HP_PRESETS = [
   { value: 250, label: '250 HP (разминка)' },
@@ -93,6 +98,7 @@ export default function ArenaHostView({ onExit }: Props) {
 
   // Настройки до открытия лобби
   const [roomCode, setRoomCode] = useState<string>('');
+  const [hostToken, setHostToken] = useState<string>('');
   const [mode, setMode] = useState<ArenaMode>('boss');
   const [selectedGeneratorIds, setSelectedGeneratorIds] = useState<string[]>([
     'q1_natural',
@@ -122,6 +128,8 @@ export default function ArenaHostView({ onExit }: Props) {
 
   const channelRef = useRef<RealtimeChannel | null>(null);
   const stateRef = useRef<ArenaRoomState | null>(null);
+  const lastHitAtRef = useRef(new Map());
+  const lastMissAtRef = useRef(new Map());
 
   const groupedGenerators = useMemo(() => {
     const groups: Record<1 | 2 | 3 | 4, typeof GENERATOR_LIST> = {
@@ -175,6 +183,7 @@ export default function ArenaHostView({ onExit }: Props) {
   const currentSnapshot: ArenaRoomState = useMemo(
     () => ({
       code: roomCode,
+      hostToken,
       mode,
       phase,
       generatorId: primaryGeneratorId,
@@ -194,6 +203,7 @@ export default function ArenaHostView({ onExit }: Props) {
     }),
     [
       roomCode,
+      hostToken,
       mode,
       phase,
       primaryGeneratorId,
@@ -258,11 +268,13 @@ export default function ArenaHostView({ onExit }: Props) {
         const safeName = cleanPlayerName(data.name);
         const safeAvatar = String(data.avatar || '🦊').slice(0, 4);
 
-        playSound('click');
         const snap = stateRef.current;
         if (!snap) return;
 
         const exists = snap.players.some((p) => p.id === data.id);
+        if (!exists && snap.players.length >= MAX_ARENA_PLAYERS) return;
+
+        playSound('click');
         const nextPlayers = exists
           ? snap.players.map((p) =>
               p.id === data.id
@@ -299,6 +311,16 @@ export default function ArenaHostView({ onExit }: Props) {
         const snap = stateRef.current;
         if (!snap || snap.phase !== 'playing' || !hit?.id) return;
 
+        // Антиспам-кулдаун на удары одного игрока
+        const nowMs = Date.now();
+        const prevHitMs = lastHitAtRef.current.get(hit.id) || 0;
+        if (nowMs - prevHitMs < PLAYER_HIT_COOLDOWN_MS) return;
+
+        const exists = snap.players.some((p) => p.id === hit.id);
+        if (!exists && snap.players.length >= MAX_ARENA_PLAYERS) return;
+
+        lastHitAtRef.current.set(hit.id, nowMs);
+
         const isSuper = Boolean(hit.isSuper);
         // Верхние границы соответствуют максимумам calcHitReward (защита от подмены пакетов)
         const dmg = clampInt(hit.damage, 0, isSuper ? 110 : 60);
@@ -308,7 +330,6 @@ export default function ArenaHostView({ onExit }: Props) {
         const safeName = cleanPlayerName(hit.name);
         const safeAvatar = String(hit.avatar || '🦊').slice(0, 4);
 
-        const exists = snap.players.some((p) => p.id === hit.id);
         const nextPlayers: ArenaPlayer[] = exists
           ? snap.players.map((p) =>
               p.id === hit.id
@@ -344,7 +365,7 @@ export default function ArenaHostView({ onExit }: Props) {
         const bossDefeated = snap.mode === 'boss' && nextHp <= 0;
 
         const feedItem: ArenaHitFeedItem = {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          id: `${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
           kind: 'hit',
           playerName: safeName,
           avatar: safeAvatar,
@@ -397,12 +418,21 @@ export default function ArenaHostView({ onExit }: Props) {
         const snap = stateRef.current;
         if (!snap || snap.phase !== 'playing' || !miss?.id) return;
 
+        // Антиспам-кулдаун на промахи (защита от накрутки лечения босса)
+        const nowMs = Date.now();
+        const prevMissMs = lastMissAtRef.current.get(miss.id) || 0;
+        if (nowMs - prevMissMs < PLAYER_MISS_COOLDOWN_MS) return;
+
+        const exists = snap.players.some((p) => p.id === miss.id);
+        if (!exists && snap.players.length >= MAX_ARENA_PLAYERS) return;
+
+        lastMissAtRef.current.set(miss.id, nowMs);
+
         const penalty = clampInt(miss.penaltyPoints, 0, 80);
         const heal = clampInt(miss.bossHeal, 0, 20);
         const safeName = cleanPlayerName(miss.name);
         const safeAvatar = String(miss.avatar || '🦊').slice(0, 4);
 
-        const exists = snap.players.some((p) => p.id === miss.id);
         const nextPlayers: ArenaPlayer[] = exists
           ? snap.players.map((p) =>
               p.id === miss.id
@@ -437,7 +467,7 @@ export default function ArenaHostView({ onExit }: Props) {
             : snap.bossHp;
 
         const feedItem: ArenaHitFeedItem = {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          id: `${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
           kind: 'miss',
           playerName: safeName,
           avatar: safeAvatar,
@@ -556,7 +586,11 @@ export default function ArenaHostView({ onExit }: Props) {
   function handleOpenLobby() {
     playSound('click');
     const code = generateArenaCode();
+    const nextToken = generateHostToken();
+    lastHitAtRef.current.clear();
+    lastMissAtRef.current.clear();
     setRoomCode(code);
+    setHostToken(nextToken);
     setPhase('lobby');
     setBossHp(bossMaxHp);
     setVictory(null);
@@ -570,6 +604,8 @@ export default function ArenaHostView({ onExit }: Props) {
     if (!snap) return;
 
     playSound('celebrate');
+    lastHitAtRef.current.clear();
+    lastMissAtRef.current.clear();
     const now = Date.now();
     const nextEndsAt = now + durationSec * 1000;
     const resetPlayers = snap.players.map((p) => ({

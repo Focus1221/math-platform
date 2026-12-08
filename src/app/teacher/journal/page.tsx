@@ -41,6 +41,8 @@ interface RawSubmissionRow {
 }
 
 const PAGE_SIZE = 1000;
+const IN_CHUNK_SIZE = 150;
+const EMAIL_BATCH_SIZE = 10;
 
 async function fetchAllPages<T>(
   fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null }>
@@ -59,24 +61,80 @@ async function fetchAllPages<T>(
   return all;
 }
 
-async function fetchAllAuthEmails(admin: AdminClient): Promise<EmailMap> {
+async function fetchEmailsByStudentIds(
+  admin: AdminClient,
+  studentIds: string[]
+): Promise<EmailMap> {
   const emailMap: EmailMap = new Map();
-  let page = 1;
 
-  while (true) {
-    const { data } = await admin.auth.admin.listUsers({
-      page,
-      perPage: PAGE_SIZE,
+  for (let i = 0; i < studentIds.length; i += EMAIL_BATCH_SIZE) {
+    const batch = studentIds.slice(i, i + EMAIL_BATCH_SIZE);
+    const settled = await Promise.allSettled(
+      batch.map((id) => admin.auth.admin.getUserById(id))
+    );
+
+    settled.forEach((res, idx) => {
+      if (res.status === 'fulfilled' && res.value.data?.user?.email) {
+        emailMap.set(batch[idx], res.value.data.user.email);
+      }
     });
-    const users = data?.users || [];
-    for (const u of users) {
-      if (u.email) emailMap.set(u.id, u.email);
-    }
-    if (users.length < PAGE_SIZE) break;
-    page++;
   }
 
   return emailMap;
+}
+
+async function fetchProgressForStudents(
+  admin: AdminClient,
+  topicIds: string[],
+  studentIds: string[]
+): Promise<ProgressEntry[]> {
+  if (topicIds.length === 0 || studentIds.length === 0) return [];
+  const all: ProgressEntry[] = [];
+
+  for (let i = 0; i < studentIds.length; i += IN_CHUNK_SIZE) {
+    const studentChunk = studentIds.slice(i, i + IN_CHUNK_SIZE);
+    const rows = await fetchAllPages<ProgressEntry>((from, to) =>
+      admin
+        .from('topic_progress')
+        .select('student_id, topic_id, completed, sim_correct_count')
+        .in('topic_id', topicIds)
+        .in('student_id', studentChunk)
+        .order('student_id')
+        .order('topic_id')
+        .range(from, to)
+    );
+    all.push(...rows);
+  }
+
+  return all;
+}
+
+async function fetchSubmissionsForStudents(
+  admin: AdminClient,
+  taskIds: string[],
+  studentIds: string[]
+): Promise<RawSubmissionRow[]> {
+  if (taskIds.length === 0 || studentIds.length === 0) return [];
+  const all: RawSubmissionRow[] = [];
+
+  for (let t = 0; t < taskIds.length; t += IN_CHUNK_SIZE) {
+    const taskChunk = taskIds.slice(t, t + IN_CHUNK_SIZE);
+    for (let s = 0; s < studentIds.length; s += IN_CHUNK_SIZE) {
+      const studentChunk = studentIds.slice(s, s + IN_CHUNK_SIZE);
+      const rows = await fetchAllPages<RawSubmissionRow>((from, to) =>
+        admin
+          .from('submissions')
+          .select('id, student_id, task_id, score')
+          .in('task_id', taskChunk)
+          .in('student_id', studentChunk)
+          .order('id')
+          .range(from, to)
+      );
+      all.push(...rows);
+    }
+  }
+
+  return all;
 }
 
 async function JournalContent({
@@ -142,10 +200,6 @@ async function JournalContent({
 
   const classrooms = (classRows as ClassroomRow[] | null) || [];
   const ownedClassIds = classrooms.map((c) => c.id);
-  const classroomOrFilter =
-    ownedClassIds.length > 0
-      ? `classroom_id.is.null,classroom_id.in.(${ownedClassIds.join(',')})`
-      : null;
 
   const courses = (courseRows as JournalCourse[] | null) || [];
   const activeCourseId =
@@ -154,27 +208,29 @@ async function JournalContent({
   const activeQuarter =
     parsedQuarter >= 1 && parsedQuarter <= 4 ? parsedQuarter : 1;
 
-  const [studentProfiles, emailMap, cardRows, topicRes] = await Promise.all([
-    fetchAllPages<RawStudentProfile>((from, to) => {
-      const q = admin
-        .from('profiles')
-        .select('id, full_name, classroom_id')
-        .eq('role', 'student');
-      const filtered = classroomOrFilter
-        ? q.or(classroomOrFilter)
-        : q.is('classroom_id', null);
-      return filtered.order('full_name').order('id').range(from, to);
-    }),
-    fetchAllAuthEmails(admin),
-    fetchAllPages<RawAccessCard>((from, to) => {
-      const q = admin
-        .from('student_access_cards')
-        .select('student_id, login_username, pin_code');
-      const filtered = classroomOrFilter
-        ? q.or(classroomOrFilter)
-        : q.is('classroom_id', null);
-      return filtered.order('student_id').range(from, to);
-    }),
+  const [studentProfiles, cardRows, topicRes] = await Promise.all([
+    ownedClassIds.length > 0
+      ? fetchAllPages<RawStudentProfile>((from, to) =>
+          admin
+            .from('profiles')
+            .select('id, full_name, classroom_id')
+            .eq('role', 'student')
+            .in('classroom_id', ownedClassIds)
+            .order('full_name')
+            .order('id')
+            .range(from, to)
+        )
+      : Promise.resolve([]),
+    ownedClassIds.length > 0
+      ? fetchAllPages<RawAccessCard>((from, to) =>
+          admin
+            .from('student_access_cards')
+            .select('student_id, login_username, pin_code')
+            .in('classroom_id', ownedClassIds)
+            .order('student_id')
+            .range(from, to)
+        )
+      : Promise.resolve([]),
     activeCourseId
       ? admin
           .from('topics')
@@ -185,11 +241,27 @@ async function JournalContent({
       : Promise.resolve({ data: [] }),
   ]);
 
+  const cardMap = new Map<string, { login_username: string; pin_code: string }>();
+  for (const c of cardRows) {
+    cardMap.set(c.student_id, {
+      login_username: c.login_username,
+      pin_code: c.pin_code,
+    });
+  }
+
+  // Запрашиваем email точечно только для учеников без PIN-карточек (без скана auth.users)
+  const emailStudentIds = studentProfiles
+    .filter((p) => !cardMap.has(p.id))
+    .map((p) => p.id);
+
   const quarterTopics = topicRes.data || [];
   const topicIds = quarterTopics.map((t) => t.id);
-  const allowedStudentIds = new Set(studentProfiles.map((p) => p.id));
+  const ownedStudentIds = studentProfiles.map((p) => p.id);
 
-  const [taskRows, rawProgressRows] = await Promise.all([
+  const [emailMap, taskRows, progressRows] = await Promise.all([
+    emailStudentIds.length > 0
+      ? fetchEmailsByStudentIds(admin, emailStudentIds)
+      : Promise.resolve<EmailMap>(new Map()),
     topicIds.length > 0
       ? fetchAllPages<RawTaskRow>((from, to) =>
           admin
@@ -200,46 +272,15 @@ async function JournalContent({
             .range(from, to)
         )
       : Promise.resolve([]),
-    topicIds.length > 0 && allowedStudentIds.size > 0
-      ? fetchAllPages<ProgressEntry>((from, to) =>
-          admin
-            .from('topic_progress')
-            .select('student_id, topic_id, completed, sim_correct_count')
-            .in('topic_id', topicIds)
-            .order('student_id')
-            .order('topic_id')
-            .range(from, to)
-        )
-      : Promise.resolve([]),
+    fetchProgressForStudents(admin, topicIds, ownedStudentIds),
   ]);
 
   const taskIds = taskRows.map((t) => t.id);
-  const rawSubmissionRows =
-    taskIds.length > 0 && allowedStudentIds.size > 0
-      ? await fetchAllPages<RawSubmissionRow>((from, to) =>
-          admin
-            .from('submissions')
-            .select('id, student_id, task_id, score')
-            .in('task_id', taskIds)
-            .order('id')
-            .range(from, to)
-        )
-      : [];
-
-  const progressRows = rawProgressRows.filter((p) =>
-    allowedStudentIds.has(p.student_id)
+  const submissionRows = await fetchSubmissionsForStudents(
+    admin,
+    taskIds,
+    ownedStudentIds
   );
-  const submissionRows = rawSubmissionRows.filter((s) =>
-    allowedStudentIds.has(s.student_id)
-  );
-
-  const cardMap = new Map<string, { login_username: string; pin_code: string }>();
-  for (const c of cardRows) {
-    cardMap.set(c.student_id, {
-      login_username: c.login_username,
-      pin_code: c.pin_code,
-    });
-  }
 
   const students: StudentRow[] = studentProfiles.map((p) => {
     const card = cardMap.get(p.id);

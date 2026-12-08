@@ -14,15 +14,6 @@ import type { Topic } from '@/types/db';
 
 export * from './types';
 
-export const ALL_GENERATORS: Record<string, GeneratorEntry> = {
-  ...QUARTER1_GENERATORS,
-  ...QUARTER2_GENERATORS,
-  ...QUARTER3_GENERATORS,
-  ...QUARTER4_GENERATORS,
-};
-
-export const GENERATOR_LIST: GeneratorEntry[] = Object.values(ALL_GENERATORS);
-
 const Q1_ORDER_MAP: Record<number, string> = {
   1: 'q1_natural',
   2: 'q1_coord_ray',
@@ -92,6 +83,44 @@ const Q4_ORDER_MAP: Record<number, string> = {
   57: 'q4_soch',
   58: 'q4_final_review',
 };
+
+const GRADE5_ORDER_BY_ID: Record<string, number> = {};
+for (const orderMap of [Q1_ORDER_MAP, Q2_ORDER_MAP, Q3_ORDER_MAP, Q4_ORDER_MAP]) {
+  for (const [orderStr, genId] of Object.entries(orderMap)) {
+    GRADE5_ORDER_BY_ID[genId] = Number(orderStr);
+  }
+}
+
+const RAW_GENERATORS: Record<string, GeneratorEntry> = {
+  ...QUARTER1_GENERATORS,
+  ...QUARTER2_GENERATORS,
+  ...QUARTER3_GENERATORS,
+  ...QUARTER4_GENERATORS,
+};
+
+export const ALL_GENERATORS: Record<string, GeneratorEntry> = Object.fromEntries(
+  Object.entries(RAW_GENERATORS).map(([id, entry]) => [
+    id,
+    {
+      ...entry,
+      gradeNumber: entry.gradeNumber ?? 5,
+      orderIndex: entry.orderIndex ?? GRADE5_ORDER_BY_ID[id],
+    },
+  ])
+);
+
+export const GENERATOR_LIST: GeneratorEntry[] = Object.values(ALL_GENERATORS);
+
+export function getGeneratorTopicMeta(
+  generatorId: string
+): { orderIndex: number; gradeNumber: number } | null {
+  const entry = ALL_GENERATORS[generatorId];
+  if (!entry || typeof entry.orderIndex !== 'number') return null;
+  return {
+    orderIndex: entry.orderIndex,
+    gradeNumber: entry.gradeNumber ?? 5,
+  };
+}
 
 function resolveQ2ByTitle(title: string): string | null {
   if (title.includes('соч')) return 'q2_soch';

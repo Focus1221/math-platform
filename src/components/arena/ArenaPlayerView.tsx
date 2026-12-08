@@ -88,6 +88,7 @@ export default function ArenaPlayerView({
   const [confettiKey, setConfettiKey] = useState(0);
 
   const channelRef = useRef<RealtimeChannel | null>(null);
+  const hostTokenRef = useRef<string | null>(null);
   const deckRef = useRef<ArenaDeckState>(createArenaDeckState());
   const cardShownAtRef = useRef<number>(0);
   const nextTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -100,6 +101,10 @@ export default function ArenaPlayerView({
   useEffect(() => {
     roomRef.current = room;
   }, [room]);
+
+  useEffect(() => {
+    hostTokenRef.current = null;
+  }, [roomCode]);
 
   const clearNextTimer = useCallback(() => {
     if (nextTimerRef.current) {
@@ -196,6 +201,17 @@ export default function ArenaPlayerView({
         if (cancelled) return;
         const nextRoom = payload as ArenaRoomState;
         if (!nextRoom || nextRoom.code !== roomCode) return;
+
+        // Закрепляем токен хоста комнаты и отбрасываем поддельные state_sync
+        const incomingToken =
+          typeof nextRoom.hostToken === 'string' && nextRoom.hostToken.trim()
+            ? nextRoom.hostToken.trim()
+            : null;
+        if (hostTokenRef.current) {
+          if (!incomingToken || incomingToken !== hostTokenRef.current) return;
+        } else if (incomingToken) {
+          hostTokenRef.current = incomingToken;
+        }
 
         hasRoomRef.current = true;
         setRoom(nextRoom);
