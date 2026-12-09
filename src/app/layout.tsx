@@ -11,6 +11,9 @@ import './globals.css';
 import ThemeBackdrop from '@/components/layout/ThemeBackdrop';
 import PwaRegister from '@/components/layout/PwaRegister';
 import MathKeyboardDock from '@/components/ui/MathKeyboardDock';
+import FeedbackHost from '@/components/ui/FeedbackHost';
+
+
 const manrope = Manrope({
   subsets: ['latin', 'cyrillic'],
   weight: ['400', '500', '600', '700', '800'],
@@ -96,6 +99,7 @@ export default function RootLayout({
         <ThemeBackdrop />
         <div className="relative z-10 min-h-screen">{children}</div>
         <MathKeyboardDock />
+        <FeedbackHost />
         <PwaRegister />
       </body>
     </html>

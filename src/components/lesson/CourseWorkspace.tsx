@@ -1,6 +1,13 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
@@ -12,7 +19,14 @@ import TheoryTab from './TheoryTab';
 import type { BoardViewMode } from './board/boardTypes';
 import ConfettiBurst from '@/components/ui/ConfettiBurst';
 import { cleanSectionName, getScheduleBadge } from '@/lib/format/cleanTopic';
-import { isSoundEnabled, playSound, setSoundEnabled } from '@/lib/audio/sound';
+
+import {
+  isSoundEnabled,
+  playSound,
+  setSoundEnabled,
+  subscribeSound,
+} from '@/lib/audio/sound';
+import { showToast } from '@/lib/ui/feedbackStore';
 import type {
   ClassScheduleItem,
   Course,
@@ -108,8 +122,16 @@ export default function CourseWorkspace({
   const supabase = useMemo(() => createClient(), []);
   const isTeacher = profile?.role === 'teacher';
 
+  const soundOn = useSyncExternalStore(
+    subscribeSound,
+    isSoundEnabled,
+    () => true
+  );
+
   const [topics, setTopics] = useState<Topic[]>(initialTopics);
   const [schedules, setSchedules] = useState<ClassScheduleItem[]>(initialSchedules);
+  const [prevCourseIdForHw, setPrevCourseIdForHw] = useState(course.id);
+  const [hwTopicIds, setHwTopicIds] = useState<string[]>(topicIdsWithHw);
   const [teacherMode, setTeacherMode] = useState(false);
   const [teacherMenuOpen, setTeacherMenuOpen] = useState(false);
   const [boardMode, setBoardMode] = useState(false);
@@ -117,8 +139,12 @@ export default function CourseWorkspace({
   const [tutorOpen, setTutorOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [lifeTaskOpen, setLifeTaskOpen] = useState(false);
-  const [soundOn, setSoundOn] = useState(true);
   const [confettiKey, setConfettiKey] = useState(0);
+
+  if (prevCourseIdForHw !== course.id) {
+    setPrevCourseIdForHw(course.id);
+    setHwTopicIds(topicIdsWithHw);
+  }
 
   const {
     stats,
@@ -157,7 +183,9 @@ export default function CourseWorkspace({
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
 
   const [materials, setMaterials] = useState<Material[]>([]);
-  const [notesDraft, setNotesDraft] = useState('');
+  const [notesDraft, setNotesDraft] = useState(
+    initialMatchedTopic?.teacher_notes || ''
+  );
   const [newTopicTitle, setNewTopicTitle] = useState('');
   const [newTopicSection, setNewTopicSection] = useState('');
 
@@ -169,11 +197,21 @@ export default function CourseWorkspace({
     completedIdsRef.current = completedIds;
   }, [completedIds]);
 
-  const hwTopicSet = useMemo(() => new Set(topicIdsWithHw), [topicIdsWithHw]);
+  const hwTopicSet = useMemo(() => new Set(hwTopicIds), [hwTopicIds]);
+
+  const handleHomeworkCountChange = useCallback(
+    (topicId: string, count: number) => {
+      setHwTopicIds((prev) => {
+        const has = prev.includes(topicId);
+        if (count > 0 && !has) return [...prev, topicId];
+        if (count === 0 && has) return prev.filter((id) => id !== topicId);
+        return prev;
+      });
+    },
+    []
+  );
 
   useEffect(() => {
-    setSoundOn(isSoundEnabled());
-
     function handleClickOutside(e: MouseEvent) {
       if (
         teacherMenuRef.current &&
@@ -186,6 +224,7 @@ export default function CourseWorkspace({
       if (e.key === 'Escape') {
         setDrawerOpen(false);
         setTeacherMenuOpen(false);
+        setTutorOpen(false);
       }
     }
 
@@ -198,7 +237,10 @@ export default function CourseWorkspace({
   }, []);
 
   // Синхронизация темы и вкладки при переходе с экрана «Сегодня» или «Карты тем»
-  useEffect(() => {
+  const navSyncKey = `${initialTopicId || ''}:${initialTab || ''}`;
+  const [prevNavSyncKey, setPrevNavSyncKey] = useState(navSyncKey);
+  if (prevNavSyncKey !== navSyncKey) {
+    setPrevNavSyncKey(navSyncKey);
     if (initialTopicId) {
       const matched = initialTopics.find((t) => t.id === initialTopicId);
       if (matched) {
@@ -212,22 +254,24 @@ export default function CourseWorkspace({
       initialTab === 'theory'
     ) {
       setActiveTab(initialTab);
-      if (initialTab !== 'theory') {
-        const timer = setTimeout(() => {
-          tabsNavRef.current?.scrollIntoView({
-            behavior: 'smooth',
-            block: 'start',
-          });
-        }, 180);
-        return () => clearTimeout(timer);
-      }
     }
-  }, [initialTopicId, initialTab, initialTopics]);
+  }
+
+  useEffect(() => {
+    if (initialTab === 'interactive' || initialTab === 'homework') {
+      const timer = setTimeout(() => {
+        tabsNavRef.current?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'start',
+        });
+      }, 180);
+      return () => clearTimeout(timer);
+    }
+  }, [initialTopicId, initialTab]);
 
   function toggleSound() {
     const next = !soundOn;
     setSoundEnabled(next);
-    setSoundOn(next);
     if (next) playSound('click');
   }
 
@@ -289,12 +333,7 @@ export default function CourseWorkspace({
     } catch {
       // Игнорируем ограничения приватного режима
     }
-  }, [
-    activeTopic,
-    activeTab,
-    course.id,
-    course.title,
-  ]);
+  }, [activeTopic, activeTab, course.id, course.title]);
 
   function goToTopic(topic: Topic) {
     playSound('click');
@@ -335,15 +374,34 @@ export default function CourseWorkspace({
     });
   }
 
-  useEffect(() => {
-    if (!activeTopic) return;
+  const activeTopicIdVal = activeTopic?.id || '';
+  const activeTopicNotesVal = activeTopic?.teacher_notes || '';
+  const [prevActiveTopicId, setPrevActiveTopicId] = useState(activeTopicIdVal);
+  const [prevActiveTopicNotes, setPrevActiveTopicNotes] = useState(
+    activeTopicNotesVal
+  );
+
+  if (prevActiveTopicId !== activeTopicIdVal) {
+    setPrevActiveTopicId(activeTopicIdVal);
+    setPrevActiveTopicNotes(activeTopicNotesVal);
     setLifeTaskOpen(false);
-    setNotesDraft(activeTopic.teacher_notes || '');
+    setNotesDraft(activeTopicNotesVal);
+  } else if (prevActiveTopicNotes !== activeTopicNotesVal) {
+    setPrevActiveTopicNotes(activeTopicNotesVal);
+    setNotesDraft(activeTopicNotesVal);
+  }
+
+  if (!teacherMode && activeTab === 'passport') {
+    setActiveTab('theory');
+  }
+
+  useEffect(() => {
+    if (!activeTopicIdVal) return;
     let cancelled = false;
     supabase
       .from('materials')
       .select('*')
-      .eq('topic_id', activeTopic.id)
+      .eq('topic_id', activeTopicIdVal)
       .order('created_at', { ascending: true })
       .then(({ data }) => {
         if (!cancelled && data) setMaterials(data as Material[]);
@@ -351,13 +409,7 @@ export default function CourseWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [activeTopic, supabase]);
-
-  useEffect(() => {
-    if (!teacherMode && activeTab === 'passport') {
-      setActiveTab('theory');
-    }
-  }, [teacherMode, activeTab]);
+  }, [activeTopicIdVal, supabase]);
 
   const groupedTopics = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -405,7 +457,7 @@ export default function CourseWorkspace({
 
   async function toggleComplete(topicId: string) {
     if (!profile) {
-      alert('Войди в аккаунт, чтобы сохранять прогресс.');
+      showToast('Войди в аккаунт, чтобы сохранять прогресс.', 'warning');
       return;
     }
     const nextDone = !completedIdsRef.current.includes(topicId);
@@ -520,25 +572,34 @@ export default function CourseWorkspace({
       setActiveTopicId(created.id);
       setNewTopicTitle('');
       setDrawerOpen(false);
+      showToast('Новая тема добавлена', 'success');
+    } else if (error) {
+      showToast('Ошибка добавления темы: ' + error.message, 'error');
     }
   }
 
   async function saveTeacherNotes() {
     if (!activeTopic) return;
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('topics')
       .update({ teacher_notes: notesDraft })
       .eq('id', activeTopic.id)
       .select()
       .single();
 
-    if (data) {
-      setTopics((prev) =>
-        prev.map((t) => (t.id === activeTopic.id ? (data as Topic) : t))
+    if (error || !data) {
+      showToast(
+        'Ошибка сохранения заметок: ' + (error?.message || 'неизвестная ошибка'),
+        'error'
       );
-      playSound('success');
-      alert('Заметки сохранены!');
+      return;
     }
+
+    setTopics((prev) =>
+      prev.map((t) => (t.id === activeTopic.id ? (data as Topic) : t))
+    );
+    playSound('success');
+    showToast('Методические заметки сохранены', 'success');
   }
 
   const activeObjectives = Array.isArray(activeTopic?.objectives)
@@ -824,6 +885,9 @@ export default function CourseWorkspace({
           className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex"
         >
           <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label="Все темы курса"
             onClick={(e) => e.stopPropagation()}
             className="w-[310px] sm:w-[350px] max-w-[90vw] h-full bg-white border-r border-slate-200 shadow-2xl flex flex-col animate-pop"
           >
@@ -835,6 +899,7 @@ export default function CourseWorkspace({
                 <button
                   type="button"
                   onClick={() => setDrawerOpen(false)}
+                  aria-label="Закрыть список тем"
                   className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-extrabold text-xs"
                 >
                   ✕
@@ -1259,6 +1324,7 @@ export default function CourseWorkspace({
                   canEdit={teacherMode}
                   profile={profile}
                   onHomeworkSubmitted={handleHomeworkDone}
+                  onTasksCountChange={handleHomeworkCountChange}
                 />
 
                 {!boardMode && !isTopicDone && (
@@ -1398,12 +1464,16 @@ export default function CourseWorkspace({
           className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4 overflow-y-auto"
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="ИИ-Тьютор Сократ"
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-3xl relative animate-pop"
           >
             <button
               type="button"
               onClick={() => setTutorOpen(false)}
+              aria-label="Закрыть тьютора"
               className="absolute top-4 right-4 z-10 w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold"
               title="Закрыть"
             >
@@ -1423,6 +1493,7 @@ export default function CourseWorkspace({
 
       {boardMode && (
         <BoardDrawOverlay
+          key={activeTopic?.id || 'global'}
           onExitBoard={() => {
             setBoardMode(false);
             setBoardLayout('glass');
@@ -1478,6 +1549,7 @@ export default function CourseWorkspace({
             setActiveQuarter(upd.quarter);
           }}
           onDeleted={(deletedId) => {
+            setHwTopicIds((prev) => prev.filter((id) => id !== deletedId));
             setTopics((prev) => {
               const rest = prev.filter((t) => t.id !== deletedId);
               setActiveTopicId(rest[0]?.id || '');

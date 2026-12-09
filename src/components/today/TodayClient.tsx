@@ -89,6 +89,12 @@ const QUICK_SIMS = [
   { id: 'diagrams', icon: '📊', name: 'Диаграммы', desc: 'Круги и столбцы' },
 ];
 
+function shiftIsoDays(iso: string, deltaDays: number): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  if (!y || !m || !d) return iso;
+  return new Date(Date.UTC(y, m - 1, d + deltaDays)).toISOString().slice(0, 10);
+}
+
 function subscribeLastLesson(callback: () => void): () => void {
   if (typeof window === 'undefined') return () => {};
   window.addEventListener('storage', callback);
@@ -193,13 +199,23 @@ export default function TodayClient({
     [filteredSchedules, tomorrowIso]
   );
 
+  const overdueCutoffIso = useMemo(
+    () => shiftIsoDays(todayIso, -14),
+    [todayIso]
+  );
+
   const activeHomework = useMemo(() => {
     return filteredSchedules
-      .filter((s) => s.totalTasks > 0 && (s.hwDueDate || s.lessonDate >= todayIso))
+      .filter((s) => {
+        if (s.totalTasks <= 0) return false;
+        const dueDate = s.hwDueDate ?? s.lessonDate;
+        const allDone = s.doneTasks >= s.totalTasks;
+        return allDone ? dueDate >= todayIso : dueDate >= overdueCutoffIso;
+      })
       .sort((a, b) =>
-        (a.hwDueDate || a.lessonDate).localeCompare(b.hwDueDate || b.lessonDate)
+        (a.hwDueDate ?? a.lessonDate).localeCompare(b.hwDueDate ?? b.lessonDate)
       );
-  }, [filteredSchedules, todayIso]);
+  }, [filteredSchedules, todayIso, overdueCutoffIso]);
 
   const showCompactResume =
     Boolean(lastLesson) &&

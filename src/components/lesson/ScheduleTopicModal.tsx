@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { getLocalDateISO } from '@/lib/format/cleanTopic';
+import { showToast } from '@/lib/ui/feedbackStore';
 import type { ClassScheduleItem, Topic } from '@/types/db';
 
 interface ClassroomOption {
@@ -70,11 +71,14 @@ export default function ScheduleTopicModal({
       });
       const data = await res.json();
       if (!res.ok) {
-        alert(data.error || 'Ошибка сохранения');
+        showToast(data.error || 'Ошибка сохранения расписания', 'error');
         return;
       }
       onSaved(data.item as ClassScheduleItem);
+      showToast('Урок назначен классу', 'success');
       onClose();
+    } catch {
+      showToast('Сетевая ошибка при сохранении расписания', 'error');
     } finally {
       setSaving(false);
     }
@@ -88,10 +92,16 @@ export default function ScheduleTopicModal({
         `/api/teacher/schedule?classroomId=${classroomId}&topicId=${topic.id}`,
         { method: 'DELETE' }
       );
-      if (res.ok) {
-        onDeleted(classroomId, topic.id);
-        onClose();
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showToast(data.error || 'Не удалось убрать дату урока', 'error');
+        return;
       }
+      onDeleted(classroomId, topic.id);
+      showToast('Дата урока снята', 'info');
+      onClose();
+    } catch {
+      showToast('Сетевая ошибка при удалении даты', 'error');
     } finally {
       setSaving(false);
     }
@@ -103,13 +113,19 @@ export default function ScheduleTopicModal({
       className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
     >
       <form
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="schedule-topic-modal-title"
         onClick={(e) => e.stopPropagation()}
         onSubmit={handleSave}
         className="w-full max-w-md bg-white rounded-3xl border border-slate-200 shadow-xl p-5 sm:p-6 space-y-4 animate-pop"
       >
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <div>
-            <h3 className="text-base font-extrabold text-slate-900">
+            <h3
+              id="schedule-topic-modal-title"
+              className="text-base font-extrabold text-slate-900"
+            >
               📅 Назначить урок классу
             </h3>
             <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">
@@ -119,6 +135,7 @@ export default function ScheduleTopicModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Закрыть окно"
             className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold"
           >
             ✕

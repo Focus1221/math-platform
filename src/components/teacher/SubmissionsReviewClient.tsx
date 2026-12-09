@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import MathMarkdown from '@/components/lesson/MathMarkdown';
 import { playSound } from '@/lib/audio/sound';
+import { showToast } from '@/lib/ui/feedbackStore';
 
 export interface ReviewClassroom {
   id: string;
@@ -177,11 +178,12 @@ export default function SubmissionsReviewClient({
       });
       const data = await res.json();
       if (!res.ok) {
-        alert(data.error || 'Не удалось сохранить оценку');
+        showToast(data.error || 'Не удалось сохранить оценку', 'error');
         return;
       }
 
       playSound('success');
+      showToast(`Оценка сохранена: ${nextScore}/${item.maxPoints} б.`, 'success');
       setItems((prev) =>
         prev.map((row) =>
           row.id === item.id
@@ -194,6 +196,8 @@ export default function SubmissionsReviewClient({
             : row
         )
       );
+    } catch {
+      showToast('Сетевая ошибка при сохранении оценки', 'error');
     } finally {
       setSavingId(null);
     }

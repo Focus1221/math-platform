@@ -30,7 +30,22 @@ export function setSoundEnabled(enabled: boolean): void {
   window.localStorage.setItem(STORAGE_KEY, enabled ? 'on' : 'off');
   window.dispatchEvent(new Event('mathhub-sound-change'));
 }
+export function subscribeSound(callback: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
 
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === null || e.key === STORAGE_KEY) {
+      callback();
+    }
+  };
+
+  window.addEventListener('mathhub-sound-change', callback);
+  window.addEventListener('storage', onStorage);
+  return () => {
+    window.removeEventListener('mathhub-sound-change', callback);
+    window.removeEventListener('storage', onStorage);
+  };
+}
 function playTone(
   ctx: AudioContext,
   freq: number,

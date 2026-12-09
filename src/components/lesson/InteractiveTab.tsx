@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { playSound } from '@/lib/audio/sound';
+import { showToast } from '@/lib/ui/feedbackStore';
 import { isSafeHttpUrl } from './MaterialPreviewModal';
 import PercentGridSim from '@/components/simulators/PercentGridSim';
 import DiagramsSim from '@/components/simulators/DiagramsSim';
@@ -218,7 +219,10 @@ export default function InteractiveTab({
     const match = embedInput.match(/src\s*=\s*["']([^"']+)["']/i);
     const src = (match ? match[1] : embedInput).trim();
     if (!isSafeHttpUrl(src)) {
-      alert('Укажите корректную ссылку https://... или код <iframe src="...">');
+      showToast(
+        'Укажите корректную ссылку https://... или код <iframe src="...">',
+        'warning'
+      );
       return;
     }
 
@@ -237,12 +241,20 @@ export default function InteractiveTab({
       onMaterialsChanged([...materials, data as Material]);
       setEmbedTitle('');
       setEmbedInput('');
+      showToast('Игра встроена в урок', 'success');
+    } else if (error) {
+      showToast('Ошибка добавления игры: ' + error.message, 'error');
     }
   }
 
   async function handleDeleteEmbed(id: string) {
-    await supabase.from('materials').delete().eq('id', id);
+    const { error } = await supabase.from('materials').delete().eq('id', id);
+    if (error) {
+      showToast('Не удалось удалить игру: ' + error.message, 'error');
+      return;
+    }
     onMaterialsChanged(materials.filter((m) => m.id !== id));
+    showToast('Игра удалена', 'info');
   }
 
   const embeds = materials.filter(

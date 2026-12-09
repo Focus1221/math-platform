@@ -122,6 +122,7 @@ export interface ArenaRoomState {
   bossHp: number;
   durationSec: number;
   endsAt: number | null;
+  hostNow?: number;
   victory: boolean | null;
   players: ArenaPlayer[];
   recentHits: ArenaHitFeedItem[];

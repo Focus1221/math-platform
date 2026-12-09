@@ -195,7 +195,9 @@ export default function LiveQuickCheck({
 
         {status === 'ok' && (
           <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-extrabold text-emerald-800 animate-pop">
-            <span>✓ Верно! Ответ: {task.answer}</span>
+           <span>
+  ✓ Верно! Ответ: <MathMarkdown content={task.answer} inline />
+</span>
             <button
               type="button"
               onClick={() => {

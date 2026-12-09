@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { createClient } from '@/lib/supabase/client';
 import { playSound } from '@/lib/audio/sound';
+import { showToast } from '@/lib/ui/feedbackStore';
 import LessonSlidesPlayer from './LessonSlidesPlayer';
 import MaterialPreviewModal, { isSafeHttpUrl } from './MaterialPreviewModal';
 import LiveLessonScenes, { detectScenePack } from './scenes/LiveLessonScenes';
@@ -106,8 +107,11 @@ export default function TheoryTab({
   onGoToPractice,
 }: Props) {
   const supabase = useMemo(() => createClient(), []);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const hasLiveScenes = Boolean(detectScenePack(topic));
+  const [prevTopicId, setPrevTopicId] = useState(topic.id);
+  const [prevTheoryMd, setPrevTheoryMd] = useState(topic.theory_md);
   const [showTextNotes, setShowTextNotes] = useState(false);
 
   const [editing, setEditing] = useState(false);
@@ -127,11 +131,13 @@ export default function TheoryTab({
     url: string;
   } | null>(null);
 
-  useEffect(() => {
+  if (prevTopicId !== topic.id || prevTheoryMd !== topic.theory_md) {
+    setPrevTopicId(topic.id);
+    setPrevTheoryMd(topic.theory_md);
     setDraft(topic.theory_md || '');
     setEditing(false);
     setShowTextNotes(false);
-  }, [topic.id, topic.theory_md]);
+  }
 
   const visibleMaterials = materials.filter((m) => m.kind !== 'iframe_game');
 
@@ -147,8 +153,9 @@ export default function TheoryTab({
     if (!error && data) {
       onTopicUpdated(data as Topic);
       setEditing(false);
+      showToast('Конспект сохранён', 'success');
     } else if (error) {
-      alert('Ошибка сохранения конспекта: ' + error.message);
+      showToast('Ошибка сохранения конспекта: ' + error.message, 'error');
     }
     setSavingTheory(false);
   }
@@ -159,14 +166,17 @@ export default function TheoryTab({
 
     const trimmedUrl = url.trim();
     if (!file && trimmedUrl && !isSafeHttpUrl(trimmedUrl)) {
-      alert('Укажите корректную ссылку, начинающуюся с https:// или http://');
+      showToast(
+        'Укажите корректную ссылку, начинающуюся с https:// или http://',
+        'warning'
+      );
       return;
     }
 
     if (file) {
       const validationErr = validateMaterialFile(file);
       if (validationErr) {
-        alert(validationErr);
+        showToast(validationErr, 'error');
         return;
       }
     }
@@ -186,7 +196,7 @@ export default function TheoryTab({
         });
 
       if (upErr) {
-        alert('Ошибка загрузки файла: ' + upErr.message);
+        showToast('Ошибка загрузки файла: ' + upErr.message, 'error');
         setUploading(false);
         return;
       }
@@ -219,27 +229,33 @@ export default function TheoryTab({
       setUrl('');
       setDesc('');
       setFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      showToast('Материал прикреплён к уроку', 'success');
     } else if (error) {
       if (storagePath) {
         await supabase.storage.from('lesson-materials').remove([storagePath]);
       }
-      alert('Ошибка добавления материала: ' + error.message);
+      showToast('Ошибка добавления материала: ' + error.message, 'error');
     }
     setUploading(false);
   }
 
   async function handleDeleteMaterial(m: Material) {
+    const { error } = await supabase.from('materials').delete().eq('id', m.id);
+    if (error) {
+      showToast('Не удалось удалить материал: ' + error.message, 'error');
+      return;
+    }
     if (m.storage_path) {
       await supabase.storage.from('lesson-materials').remove([m.storage_path]);
     }
-    const { error } = await supabase.from('materials').delete().eq('id', m.id);
-    if (!error) {
-      onMaterialsChanged(materials.filter((item) => item.id !== m.id));
-    }
+    onMaterialsChanged(materials.filter((item) => item.id !== m.id));
+    showToast('Материал удалён', 'info');
   }
 
   const hideEmptyMaterials = !canEdit && visibleMaterials.length === 0;
-  const showingLiveScene = hasLiveScenes && !canEdit && !showTextNotes;
+  const showingLiveScene =
+    hasLiveScenes && !canEdit && !boardMode && !showTextNotes;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -249,7 +265,7 @@ export default function TheoryTab({
           hideEmptyMaterials ? 'lg:col-span-3' : 'lg:col-span-2'
         } space-y-3`}
       >
-        {hasLiveScenes && !canEdit && (
+        {hasLiveScenes && !canEdit && !boardMode && (
           <div className="flex items-center justify-between gap-2">
             <div className="inline-flex p-1 rounded-2xl bg-white border border-slate-200 shadow-2xs">
               <button
@@ -295,7 +311,9 @@ export default function TheoryTab({
           <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
-                {hasLiveScenes && !canEdit ? '📄 Шпаргалка и слайды' : '📘 Урок и слайды'}
+                {hasLiveScenes && !canEdit && !boardMode
+                  ? '📄 Шпаргалка и слайды'
+                  : '📘 Урок и слайды'}
               </h3>
               {canEdit && (
                 <button
@@ -468,6 +486,7 @@ export default function TheoryTab({
                 className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
               />
               <input
+                ref={fileInputRef}
                 type="file"
                 accept=".pdf,.ppt,.pptx,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.webp"
                 onChange={(e) => {
@@ -475,7 +494,7 @@ export default function TheoryTab({
                   if (chosen) {
                     const err = validateMaterialFile(chosen);
                     if (err) {
-                      alert(err);
+                      showToast(err, 'error');
                       e.target.value = '';
                       setFile(null);
                       return;

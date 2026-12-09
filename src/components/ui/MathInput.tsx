@@ -38,10 +38,10 @@ export default function MathInput({
     closeMathKeyboard(id);
     const el = inputRef.current;
     if (!el) return;
+    el.inputMode = 'text';
+    el.setAttribute('inputmode', 'text');
     el.blur();
-    setTimeout(() => {
-      el.focus();
-    }, 60);
+    el.focus();
   }, [id]);
 
   // Синхронизируем внешние изменения (например, сброс поля при следующем примере)

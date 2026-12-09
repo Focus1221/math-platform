@@ -3,7 +3,7 @@ import path from 'node:path';
 
 const ROOT_DIR = process.cwd();
 const OUTPUT_DIR = path.join(ROOT_DIR, 'code_dump');
-const MAX_LINES_PER_FILE = 9000;
+const MAX_LINES_PER_FILE = 8500;
 const MAX_CHARS_PER_FILE = 300000;
 
 // Папки, которые пропускаем

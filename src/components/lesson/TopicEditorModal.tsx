@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { confirmDialog, showToast } from '@/lib/ui/feedbackStore';
 import type { Topic } from '@/types/db';
 
 interface Props {
@@ -82,22 +83,24 @@ export default function TopicEditorModal({
     setSaving(false);
 
     if (error || !data) {
-      alert('Ошибка сохранения темы: ' + error?.message);
+      showToast('Ошибка сохранения темы: ' + (error?.message || 'неизвестная ошибка'), 'error');
       return;
     }
 
     onUpdated(data as Topic);
+    showToast('Настройки темы сохранены', 'success');
     onClose();
   }
 
   async function handleDelete() {
-    if (
-      !confirm(
-        `Удалить тему «${topic.title}» вместе с её материалами, домашними заданиями и фото решений учеников?`
-      )
-    ) {
-      return;
-    }
+    const confirmed = await confirmDialog({
+      title: 'Удалить тему урока?',
+      message: `Удалить тему «${topic.title}» вместе с её материалами, домашними заданиями и фото решений учеников? Это действие нельзя отменить.`,
+      confirmLabel: 'Удалить тему',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+
     setSaving(true);
 
     try {
@@ -108,14 +111,18 @@ export default function TopicEditorModal({
       const data = await res.json();
 
       if (!res.ok) {
-        alert('Ошибка удаления: ' + (data.error || 'Не удалось удалить тему'));
+        showToast(
+          'Ошибка удаления: ' + (data.error || 'Не удалось удалить тему'),
+          'error'
+        );
         return;
       }
 
       onDeleted(topic.id);
+      showToast('Тема удалена', 'success');
       onClose();
     } catch {
-      alert('Сетевая ошибка при удалении темы.');
+      showToast('Сетевая ошибка при удалении темы.', 'error');
     } finally {
       setSaving(false);
     }
@@ -127,17 +134,24 @@ export default function TopicEditorModal({
       className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
     >
       <form
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="topic-editor-modal-title"
         onClick={(e) => e.stopPropagation()}
         onSubmit={handleSave}
         className="w-full max-w-2xl bg-white rounded-3xl border border-slate-200 shadow-xl p-5 sm:p-6 space-y-4 my-auto"
       >
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-          <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
+          <h3
+            id="topic-editor-modal-title"
+            className="text-base sm:text-lg font-extrabold text-slate-900"
+          >
             ⚙️ Настройки темы урока
           </h3>
           <button
             type="button"
             onClick={onClose}
+            aria-label="Закрыть окно"
             className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold"
           >
             ✕

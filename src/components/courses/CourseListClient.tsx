@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase/client';
 import AppNav from '@/components/layout/AppNav';
 import { cleanSectionName } from '@/lib/format/cleanTopic';
 import { playSound } from '@/lib/audio/sound';
+import { showToast } from '@/lib/ui/feedbackStore';
 import type { Course, Profile } from '@/types/db';
 
 export interface MapTopicItem {
@@ -223,8 +224,9 @@ export default function CourseListClient({
       );
       setSelectedCourseId(created.id);
       setShowCreate(false);
+      showToast(`Курс «${created.title}» создан`, 'success');
     } else if (error) {
-      alert('Ошибка создания курса: ' + error.message);
+      showToast('Ошибка создания курса: ' + error.message, 'error');
     }
     setSaving(false);
   }

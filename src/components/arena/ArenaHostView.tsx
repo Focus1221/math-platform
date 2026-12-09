@@ -128,8 +128,8 @@ export default function ArenaHostView({ onExit }: Props) {
 
   const channelRef = useRef<RealtimeChannel | null>(null);
   const stateRef = useRef<ArenaRoomState | null>(null);
-  const lastHitAtRef = useRef(new Map());
-  const lastMissAtRef = useRef(new Map());
+  const lastHitAtRef = useRef(new Map<string, number>());
+  const lastMissAtRef = useRef(new Map<string, number>());
 
   const groupedGenerators = useMemo(() => {
     const groups: Record<1 | 2 | 3 | 4, typeof GENERATOR_LIST> = {
@@ -233,7 +233,10 @@ export default function ArenaHostView({ onExit }: Props) {
     void ch.send({
       type: 'broadcast',
       event: 'state_sync',
-      payload: nextState,
+      payload: {
+        ...nextState,
+        hostNow: Date.now(),
+      },
     });
   }, []);
 

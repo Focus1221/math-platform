@@ -8,7 +8,6 @@ interface Props {
   topic: Topic;
   onTopicUpdated: (updated: Topic) => void;
 }
-const supabase = useMemo(() => createClient(), []);
 const TYPE_OPTIONS: { value: SlideType; label: string }[] = [
   { value: 'intro', label: '🚀 Зачем это нужно' },
   { value: 'concept', label: '💡 Главное правило' },
@@ -71,7 +70,7 @@ function createDefaultVisual(kind: SlideVisual['kind']): SlideVisual {
 }
 
 export default function SlideStudioPanel({ topic, onTopicUpdated }: Props) {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const [slides, setSlides] = useState<LessonSlide[]>(
     Array.isArray(topic.slides) ? topic.slides : []
@@ -379,47 +378,61 @@ export default function SlideStudioPanel({ topic, onTopicUpdated }: Props) {
                   )}
 
                   {s.type === 'quiz' && (
-                    <div className="space-y-2">
-                      <input
-                        type="text"
-                        value={(s.quiz_options || []).join('; ')}
-                        onChange={(e) =>
-                          updateSlide(idx, {
-                            quiz_options: e.target.value
-                              .split(';')
-                              .map((v) => v.trim())
-                              .filter(Boolean),
-                          })
-                        }
-                        placeholder="Варианты ответа через ; (например: 12; 15; 18; 24)"
-                        className="w-full px-3 py-2 text-xs bg-violet-50/40 border border-violet-200 rounded-xl"
-                      />
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <input
-                          type="number"
-                          min={1}
-                          max={4}
-                          value={(s.quiz_correct_index ?? 0) + 1}
-                          onChange={(e) =>
-                            updateSlide(idx, {
-                              quiz_correct_index: Math.max(0, Number(e.target.value) - 1),
-                            })
-                          }
-                          placeholder="№ верного (1-4)"
-                          className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl"
-                        />
-                        <input
-                          type="text"
-                          value={s.quiz_explanation || ''}
-                          onChange={(e) =>
-                            updateSlide(idx, { quiz_explanation: e.target.value })
-                          }
-                          placeholder="Пояснение после верного ответа"
-                          className="sm:col-span-2 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
-                        />
-                      </div>
-                    </div>
-                  )}
+  <div className="space-y-2">
+    <input
+      type="text"
+      value={(s.quiz_options || []).join('; ')}
+      onChange={(e) => {
+        const nextOptions = e.target.value
+          .split(';')
+          .map((v) => v.trim())
+          .filter(Boolean);
+        const maxIdx = Math.max(0, nextOptions.length - 1);
+        updateSlide(idx, {
+          quiz_options: nextOptions,
+          quiz_correct_index: Math.min(
+            Math.max(0, s.quiz_correct_index ?? 0),
+            maxIdx
+          ),
+        });
+      }}
+      placeholder="Варианты ответа через ; (например: 12; 15; 18; 24)"
+      className="w-full px-3 py-2 text-xs bg-violet-50/40 border border-violet-200 rounded-xl"
+    />
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+      <input
+        type="number"
+        min={1}
+        max={Math.max(1, (s.quiz_options || []).length)}
+        value={
+          Math.min(
+            Math.max(0, s.quiz_correct_index ?? 0),
+            Math.max(0, (s.quiz_options || []).length - 1)
+          ) + 1
+        }
+        onChange={(e) => {
+          const maxIdx = Math.max(0, (s.quiz_options || []).length - 1);
+          const nextIdx = Math.min(
+            maxIdx,
+            Math.max(0, (Number(e.target.value) || 1) - 1)
+          );
+          updateSlide(idx, { quiz_correct_index: nextIdx });
+        }}
+        placeholder="№ верного"
+        className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl"
+      />
+      <input
+        type="text"
+        value={s.quiz_explanation || ''}
+        onChange={(e) =>
+          updateSlide(idx, { quiz_explanation: e.target.value })
+        }
+        placeholder="Пояснение после верного ответа"
+        className="sm:col-span-2 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+      />
+    </div>
+  </div>
+)}
 
                   {s.type === 'summary' && (
                     <textarea

@@ -95,7 +95,8 @@ export default function ArenaPlayerView({
   const lastRoundKeyRef = useRef<string>('');
   const finishedCelebratedRef = useRef<boolean>(false);
   const hasRoomRef = useRef<boolean>(false);
-  const joinedInRoomRef = useRef<boolean>(false);
+  const lastJoinAttemptRef = useRef<number>(0);
+  const localEndsAtRef = useRef<number | null>(null);
   const roomRef = useRef<ArenaRoomState | null>(null);
 
   useEffect(() => {
@@ -171,7 +172,8 @@ export default function ArenaPlayerView({
   useEffect(() => {
     let cancelled = false;
     hasRoomRef.current = false;
-    joinedInRoomRef.current = false;
+    lastJoinAttemptRef.current = 0;
+    localEndsAtRef.current = null;
 
     const channel = supabase.channel(`arena:${roomCode}`, {
       config: { broadcast: { self: false } },
@@ -179,6 +181,7 @@ export default function ArenaPlayerView({
     channelRef.current = channel;
 
     const announceJoin = () => {
+      lastJoinAttemptRef.current = Date.now();
       const joinPayload: PlayerJoinPayload = {
         id: playerId,
         name: playerName,
@@ -216,28 +219,37 @@ export default function ArenaPlayerView({
         hasRoomRef.current = true;
         setRoom(nextRoom);
 
+        // Если пакет player_join потерялся — повторяем отправку на следующих heartbeat, пока хост не подтвердит вход
         const isListed = nextRoom.players.some((p) => p.id === playerId);
-        if (isListed) {
-          joinedInRoomRef.current = true;
-        } else if (!joinedInRoomRef.current && channelRef.current) {
-          joinedInRoomRef.current = true;
-          void channelRef.current.send({
-            type: 'broadcast',
-            event: 'player_join',
-            payload: {
-              id: playerId,
-              name: playerName,
-              avatar: playerAvatar,
-            } satisfies PlayerJoinPayload,
-          });
+        if (!isListed && channelRef.current) {
+          const nowMs = Date.now();
+          if (nowMs - lastJoinAttemptRef.current >= 2500) {
+            lastJoinAttemptRef.current = nowMs;
+            void channelRef.current.send({
+              type: 'broadcast',
+              event: 'player_join',
+              payload: {
+                id: playerId,
+                name: playerName,
+                avatar: playerAvatar,
+              } satisfies PlayerJoinPayload,
+            });
+          }
         }
 
         if (nextRoom.phase === 'playing') {
           finishedCelebratedRef.current = false;
           if (nextRoom.endsAt) {
-            setRemainingSec(
-              Math.max(0, Math.ceil((nextRoom.endsAt - Date.now()) / 1000))
-            );
+            // Синхронизируем таймер относительно часов хоста (hostNow), чтобы сбитые часы на телефоне не ломали отсчёт
+            const hostReferenceNow =
+              typeof nextRoom.hostNow === 'number' && Number.isFinite(nextRoom.hostNow)
+                ? nextRoom.hostNow
+                : Date.now();
+            const remainingMs = Math.max(0, nextRoom.endsAt - hostReferenceNow);
+            localEndsAtRef.current = Date.now() + remainingMs;
+            setRemainingSec(Math.ceil(remainingMs / 1000));
+          } else {
+            localEndsAtRef.current = null;
           }
           const idsKey = (nextRoom.generatorIds || [nextRoom.generatorId]).join(',');
           const roundKey = `${nextRoom.endsAt || 0}:${idsKey}:${nextRoom.difficultyMode || nextRoom.difficulty}:${nextRoom.formatMode || 'mix'}`;
@@ -253,15 +265,18 @@ export default function ArenaPlayerView({
             setLocalScore(0);
             dealNextCard(nextRoom, 0);
           }
-        } else if (nextRoom.phase === 'finished') {
-          clearNextTimer();
-          setFreezeUntil(0);
-          setFreezeLeftSec(0);
-          if (!finishedCelebratedRef.current) {
-            finishedCelebratedRef.current = true;
-            if (nextRoom.mode === 'battle' || nextRoom.victory) {
-              playSound('celebrate');
-              setConfettiKey((k) => k + 1);
+        } else {
+          localEndsAtRef.current = null;
+          if (nextRoom.phase === 'finished') {
+            clearNextTimer();
+            setFreezeUntil(0);
+            setFreezeLeftSec(0);
+            if (!finishedCelebratedRef.current) {
+              finishedCelebratedRef.current = true;
+              if (nextRoom.mode === 'battle' || nextRoom.victory) {
+                playSound('celebrate');
+                setConfettiKey((k) => k + 1);
+              }
             }
           }
         }
@@ -298,7 +313,8 @@ export default function ArenaPlayerView({
       cancelled = true;
       clearInterval(retryId);
       hasRoomRef.current = false;
-      joinedInRoomRef.current = false;
+      lastJoinAttemptRef.current = 0;
+      localEndsAtRef.current = null;
       setConnected(false);
       channelRef.current = null;
       void supabase.removeChannel(channel);
@@ -338,16 +354,20 @@ export default function ArenaPlayerView({
   }, [connected]);
 
   const roomPhase = room?.phase;
-  const roomEndsAt = room?.endsAt ?? null;
 
   useEffect(() => {
-    if (roomPhase !== 'playing' || !roomEndsAt) return;
+    if (roomPhase !== 'playing') return;
 
-    const id = setInterval(() => {
-      setRemainingSec(Math.max(0, Math.ceil((roomEndsAt - Date.now()) / 1000)));
-    }, 500);
+    const tick = () => {
+      const targetEnd = localEndsAtRef.current;
+      if (targetEnd === null) return;
+      setRemainingSec(Math.max(0, Math.ceil((targetEnd - Date.now()) / 1000)));
+    };
+
+    tick();
+    const id = setInterval(tick, 500);
     return () => clearInterval(id);
-  }, [roomPhase, roomEndsAt]);
+  }, [roomPhase]);
 
   function handleRetryConnect() {
     playSound('click');
@@ -356,6 +376,7 @@ export default function ArenaPlayerView({
       return;
     }
     const ch = channelRef.current;
+    lastJoinAttemptRef.current = Date.now();
     void ch.send({
       type: 'broadcast',
       event: 'player_join',
@@ -966,7 +987,7 @@ export default function ArenaPlayerView({
                     : 'bg-rose-50 border-rose-200 text-rose-700'
                 }`}
               >
-                {feedback.text}
+                <MathMarkdown content={feedback.text} inline />
               </div>
             )}
 

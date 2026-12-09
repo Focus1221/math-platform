@@ -32,12 +32,12 @@ interface RawTaskRow {
   topic_id: string;
   points: number | null;
 }
-
 interface RawSubmissionRow {
   id: string;
   student_id: string;
   task_id: string;
   score: number | null;
+  status: string;
 }
 
 const PAGE_SIZE = 1000;
@@ -124,7 +124,7 @@ async function fetchSubmissionsForStudents(
       const rows = await fetchAllPages<RawSubmissionRow>((from, to) =>
         admin
           .from('submissions')
-          .select('id, student_id, task_id, score')
+          .select('id, student_id, task_id, score, status')
           .in('task_id', taskChunk)
           .in('student_id', studentChunk)
           .order('id')
@@ -317,6 +317,7 @@ async function JournalContent({
         student_id: sub.student_id,
         topic_id: topicId,
         score: Number(sub.score || 0),
+        status: sub.status,
       });
     }
   }

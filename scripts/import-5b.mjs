@@ -1,7 +1,24 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createClient } from '@supabase/supabase-js';
+const CYRILLIC_MAP = {
+  а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh',
+  з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o',
+  п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts',
+  ч: 'ch', ш: 'sh', щ: 'sh', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu',
+  я: 'ya',
+  ә: 'a', ғ: 'g', қ: 'k', ң: 'n', ө: 'o', ұ: 'u', ү: 'u', һ: 'h', і: 'i',
+};
 
+function normalizeStudentLogin(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .split('')
+    .map((ch) => CYRILLIC_MAP[ch] ?? ch)
+    .join('')
+    .replace(/[^a-z0-9]/g, '');
+}
 // Читаем .env.local
 const envText = fs.readFileSync(path.resolve('.env.local'), 'utf8');
 for (const line of envText.split(/\r?\n/)) {
@@ -141,7 +158,11 @@ async function run() {
   let createdCount = 0;
   for (const st of STUDENTS) {
     const fullName = String(st.fullName || '').trim();
-    const login = String(st.login || '').trim().toLowerCase();
+   const rawLogin = String(st.login || '').trim();
+const login = normalizeStudentLogin(rawLogin);
+if (rawLogin && login !== rawLogin.toLowerCase()) {
+  console.warn(`! Логин "${rawLogin}" нормализован -> "${login}"`);
+}
     const pin = String(st.pin || '').trim();
 
     if (!fullName || !login || pin.length < 4) {

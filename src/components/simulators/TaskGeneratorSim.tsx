@@ -366,7 +366,7 @@ export default function TaskGeneratorSim({
                 : 'bg-rose-50 border-rose-200 text-rose-800'
             }`}
           >
-            <span>{feedback.text}</span>
+            <MathMarkdown content={feedback.text} inline />
             {feedback.ok && (
               <button
                 type="button"

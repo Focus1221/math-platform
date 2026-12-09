@@ -3,6 +3,11 @@
 import { useMemo, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import {
+  confirmDialog,
+  promptDialog,
+  showToast,
+} from '@/lib/ui/feedbackStore';
 
 export interface ClassroomRow {
   id: string;
@@ -47,6 +52,7 @@ export interface TopicScoreEntry {
   student_id: string;
   topic_id: string;
   score: number;
+  status: string;
 }
 
 interface TopicHeatStats {
@@ -126,6 +132,13 @@ export default function JournalClient({
   } | null>(null);
   const [busyStudentId, setBusyStudentId] = useState<string | null>(null);
 
+  function copyWithToast(text: string, label: string) {
+    navigator.clipboard
+      .writeText(text)
+      .then(() => showToast(`${label} скопирован: ${text}`, 'success'))
+      .catch(() => showToast('Не удалось скопировать в буфер обмена', 'error'));
+  }
+
   function navigateFilter(nextCourseId: string, nextQuarter: number) {
     setFocusedTopicId(null);
     startTransition(() => {
@@ -152,15 +165,22 @@ export default function JournalClient({
     return map;
   }, [progressList]);
 
-  const { scoreMap, submittedSet } = useMemo(() => {
+  const { scoreMap, gradedSet, pendingSet } = useMemo(() => {
     const scores = new Map<string, number>();
-    const submitted = new Set<string>();
+    const graded = new Set<string>();
+    const pending = new Set<string>();
+
     for (const s of topicScores) {
       const k = `${s.student_id}:${s.topic_id}`;
-      submitted.add(k);
+      if (s.status === 'pending_review') {
+        pending.add(k);
+        continue;
+      }
+      graded.add(k);
       scores.set(k, (scores.get(k) || 0) + s.score);
     }
-    return { scoreMap: scores, submittedSet: submitted };
+
+    return { scoreMap: scores, gradedSet: graded, pendingSet: pending };
   }, [topicScores]);
 
   const classMap = useMemo(
@@ -197,7 +217,11 @@ export default function JournalClient({
         const p = progressMap.get(key);
         if (p?.completed) completedCount++;
 
-        if (topic.maxPoints > 0 && submittedSet.has(key)) {
+        if (
+          topic.maxPoints > 0 &&
+          gradedSet.has(key) &&
+          !pendingSet.has(key)
+        ) {
           const sc = scoreMap.get(key) || 0;
           submittedCount++;
           scoreSum += sc;
@@ -233,7 +257,7 @@ export default function JournalClient({
     }
 
     return statsMap;
-  }, [visibleTopics, visibleStudents, progressMap, scoreMap, submittedSet]);
+  }, [visibleTopics, visibleStudents, progressMap, scoreMap, gradedSet, pendingSet]);
 
   const gapTopics = useMemo(() => {
     return Array.from(topicHeatMap.values())
@@ -261,7 +285,7 @@ export default function JournalClient({
       });
       const data = await res.json();
       if (!res.ok) {
-        alert(data.error || 'Не удалось создать класс');
+        showToast(data.error || 'Не удалось создать класс', 'error');
         return;
       }
       const created = data.classroom as ClassroomRow;
@@ -269,26 +293,39 @@ export default function JournalClient({
       if (!bulkClassId) setBulkClassId(created.id);
       setNewClassName('');
       setNewClassCode('');
+      showToast(`Класс «${created.name}» создан (код: ${created.join_code})`, 'success');
+    } catch {
+      showToast('Сетевая ошибка при создании класса', 'error');
     } finally {
       setCreatingClass(false);
     }
   }
 
   async function handleDeleteClass(cls: ClassroomRow) {
-    if (
-      !confirm(
-        `Удалить класс ${cls.name}? Аккаунты учеников не удалятся — они открепятся от класса и смогут присоединиться к новому по коду.`
-      )
-    ) {
-      return;
-    }
-    const res = await fetch(`/api/teacher/classes?id=${cls.id}`, {
-      method: 'DELETE',
+    const confirmed = await confirmDialog({
+      title: `Удалить класс ${cls.name}?`,
+      message:
+        'Аккаунты учеников не удалятся — они открепятся от класса и смогут присоединиться к новому по коду.',
+      confirmLabel: 'Удалить класс',
+      tone: 'danger',
     });
-    if (res.ok) {
+    if (!confirmed) return;
+
+    try {
+      const res = await fetch(`/api/teacher/classes?id=${cls.id}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showToast(data.error || 'Не удалось удалить класс', 'error');
+        return;
+      }
       setClassrooms((prev) => prev.filter((c) => c.id !== cls.id));
       setStudents((prev) => prev.filter((s) => s.classroom_id !== cls.id));
       if (selectedClassId === cls.id) setSelectedClassId('all');
+      showToast(`Класс «${cls.name}» удалён`, 'success');
+    } catch {
+      showToast('Сетевая ошибка при удалении класса', 'error');
     }
   }
 
@@ -308,7 +345,7 @@ export default function JournalClient({
       });
       const data = await res.json();
       if (!res.ok) {
-        alert(data.error || 'Не удалось добавить учеников');
+        showToast(data.error || 'Не удалось добавить учеников', 'error');
         return;
       }
       const added = (data.created || []) as StudentRow[];
@@ -318,15 +355,20 @@ export default function JournalClient({
         setBulkNotice(
           `Создано учеников: ${added.length}. Теперь можно сразу нажать «🖨️ Карточки A4» у выбранного класса!`
         );
+        showToast(`Создано учеников: ${added.length}`, 'success');
       }
       if (Array.isArray(data.failed) && data.failed.length > 0) {
-        alert(
+        showToast(
           `Не удалось создать (${data.failed.length}): ` +
             data.failed
               .map((f: { name: string; reason: string }) => `${f.name} (${f.reason})`)
-              .join(', ')
+              .join(', '),
+          'warning',
+          7000
         );
       }
+    } catch {
+      showToast('Сетевая ошибка при создании учеников', 'error');
     } finally {
       setBulkCreating(false);
     }
@@ -336,9 +378,12 @@ export default function JournalClient({
     const nextId = classroomId || null;
 
     if (!nextId) {
-      const confirmed = confirm(
-        `Открепить ученика «${student.full_name}» от класса? Он исчезнет из вашего журнала и сможет войти в другой класс по коду приглашения.`
-      );
+      const confirmed = await confirmDialog({
+        title: 'Открепить ученика от класса?',
+        message: `Открепить ученика «${student.full_name}» от класса? Он исчезнет из вашего журнала и сможет войти в другой класс по коду приглашения.`,
+        confirmLabel: 'Открепить',
+        tone: 'danger',
+      });
       if (!confirmed) return;
     }
 
@@ -351,17 +396,22 @@ export default function JournalClient({
       });
       const data = await res.json();
       if (!res.ok) {
-        alert(data.error || 'Не удалось изменить класс ученика');
+        showToast(data.error || 'Не удалось изменить класс ученика', 'error');
         return;
       }
 
       if (!nextId) {
         setStudents((prev) => prev.filter((s) => s.id !== student.id));
+        showToast(`Ученик «${student.full_name}» откреплён от класса`, 'info');
       } else {
         setStudents((prev) =>
           prev.map((s) => (s.id === student.id ? { ...s, classroom_id: nextId } : s))
         );
+        const clsName = classMap.get(nextId)?.name || 'новый класс';
+        showToast(`Ученик переведён в ${clsName}`, 'success');
       }
+    } catch {
+      showToast('Сетевая ошибка при изменении класса', 'error');
     } finally {
       setBusyStudentId(null);
     }
@@ -369,7 +419,13 @@ export default function JournalClient({
 
   async function handleResetPassword(student: StudentRow) {
     const label = student.login_username ? 'PIN-код' : 'пароль';
-    if (!confirm(`Сбросить ${label} ученику ${student.full_name}?`)) return;
+    const confirmed = await confirmDialog({
+      title: `Сбросить ${label}?`,
+      message: `Для ученика «${student.full_name}» будет создан новый ${label}. Старый перестанет действовать.`,
+      confirmLabel: 'Сбросить',
+    });
+    if (!confirmed) return;
+
     setBusyStudentId(student.id);
     try {
       const res = await fetch('/api/teacher/reset-password', {
@@ -379,7 +435,7 @@ export default function JournalClient({
       });
       const data = await res.json();
       if (!res.ok) {
-        alert(data.error || 'Ошибка сброса пароля');
+        showToast(data.error || 'Ошибка сброса пароля', 'error');
         return;
       }
 
@@ -400,13 +456,22 @@ export default function JournalClient({
         password: data.tempPassword,
         isPin,
       });
+      showToast(`${isPin ? 'PIN-код' : 'Пароль'} обновлён`, 'success');
+    } catch {
+      showToast('Сетевая ошибка при сбросе пароля', 'error');
     } finally {
       setBusyStudentId(null);
     }
   }
 
   async function handleRenameStudent(student: StudentRow) {
-    const nextName = prompt('Новое имя и фамилия ученика:', student.full_name);
+    const nextName = await promptDialog({
+      title: 'Переименовать ученика',
+      message: 'Укажите новое имя и фамилию ученика:',
+      defaultValue: student.full_name,
+      placeholder: 'Имя и фамилия',
+      confirmLabel: 'Сохранить',
+    });
     if (!nextName || !nextName.trim() || nextName.trim() === student.full_name) {
       return;
     }
@@ -420,7 +485,7 @@ export default function JournalClient({
       });
       const data = await res.json();
       if (!res.ok) {
-        alert(data.error || 'Не удалось переименовать ученика');
+        showToast(data.error || 'Не удалось переименовать ученика', 'error');
         return;
       }
       setStudents((prev) =>
@@ -428,19 +493,22 @@ export default function JournalClient({
           s.id === student.id ? { ...s, full_name: data.fullName } : s
         )
       );
+      showToast('Имя ученика обновлено', 'success');
+    } catch {
+      showToast('Сетевая ошибка при переименовании', 'error');
     } finally {
       setBusyStudentId(null);
     }
   }
 
   async function handleDeleteStudent(student: StudentRow) {
-    if (
-      !confirm(
-        `Удалить аккаунт ученика «${student.full_name}» вместе со всеми его баллами и работами?`
-      )
-    ) {
-      return;
-    }
+    const confirmed = await confirmDialog({
+      title: 'Удалить аккаунт ученика?',
+      message: `Удалить аккаунт ученика «${student.full_name}» вместе со всеми его баллами и работами? Это действие нельзя отменить.`,
+      confirmLabel: 'Удалить аккаунт',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
 
     setBusyStudentId(student.id);
     try {
@@ -449,17 +517,27 @@ export default function JournalClient({
       });
       const data = await res.json();
       if (!res.ok) {
-        alert(data.error || 'Не удалось удалить ученика');
+        showToast(data.error || 'Не удалось удалить ученика', 'error');
         return;
       }
       setStudents((prev) => prev.filter((s) => s.id !== student.id));
+      showToast(`Аккаунт «${student.full_name}» удалён`, 'success');
+    } catch {
+      showToast('Сетевая ошибка при удалении аккаунта', 'error');
     } finally {
       setBusyStudentId(null);
     }
   }
 
   function exportCsv() {
-    const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+    const esc = (v: string | number) => {
+      let s = String(v);
+      if (/^[=+\-@\t\r]/.test(s)) {
+        s = `'${s}`;
+      }
+      return `"${s.replace(/"/g, '""')}"`;
+    };
+
     const headers = [
       'Ученик',
       'Класс',
@@ -478,12 +556,16 @@ export default function JournalClient({
         const key = `${st.id}:${t.id}`;
         const p = progressMap.get(key);
         const sc = scoreMap.get(key) || 0;
-        const hasSub = submittedSet.has(key);
+        const hasGraded = gradedSet.has(key);
+        const hasPending = pendingSet.has(key);
         if (p?.completed) doneCount++;
         totalScore += sc;
         totalSim += p?.sim_correct_count || 0;
 
-        if (t.maxPoints > 0 && hasSub) return `${sc}/${t.maxPoints}`;
+        if (t.maxPoints > 0 && hasPending && !hasGraded) return 'На проверке';
+        if (t.maxPoints > 0 && hasGraded) {
+          return `${sc} из ${t.maxPoints}${hasPending ? ' (часть на проверке)' : ''}`;
+        }
         if (p?.completed) return '✓';
         return '';
       });
@@ -589,7 +671,12 @@ export default function JournalClient({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => navigator.clipboard.writeText(resetResult.password)}
+                onClick={() =>
+                  copyWithToast(
+                    resetResult.password,
+                    resetResult.isPin ? 'PIN-код' : 'Пароль'
+                  )
+                }
                 className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold"
               >
                 📋 Копировать
@@ -763,7 +850,7 @@ export default function JournalClient({
                   <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
                     <div className="font-extrabold text-slate-900">
                       Урок №{focusedStats.topic.order_index}. {focusedStats.topic.title} — средний результат{' '}
-                      <span className="text-rose-700">{focusedStats.avgPct}%</span> (сдали{' '}
+                      <span className="text-rose-700">{focusedStats.avgPct}%</span> (проверено{' '}
                       {focusedStats.submittedCount} из {visibleStudents.length} уч.)
                     </div>
                     {focusedStats.lowStudents.length > 0 ? (
@@ -780,7 +867,7 @@ export default function JournalClient({
                       </div>
                     ) : (
                       <div className="text-slate-500">
-                        У сдавших учеников нет критических провалов, но средний балл ниже 75%.
+                        У проверенных учеников нет критических провалов, но средний балл ниже 75%.
                       </div>
                     )}
                   </div>
@@ -861,11 +948,12 @@ export default function JournalClient({
                         const key = `${st.id}:${t.id}`;
                         const p = progressMap.get(key);
                         const sc = scoreMap.get(key) || 0;
-                        const hasSub = submittedSet.has(key);
+                        const hasGraded = gradedSet.has(key);
+                        const hasPending = pendingSet.has(key);
                         if (p?.completed) doneCount++;
                         totalScore += sc;
                         totalSim += p?.sim_correct_count || 0;
-                        return { t, p, sc, hasSub };
+                        return { t, p, sc, hasGraded, hasPending };
                       });
 
                       const clsName = st.classroom_id
@@ -891,20 +979,24 @@ export default function JournalClient({
                           <td className="px-3 py-2.5 text-center font-bold text-emerald-700 border-r border-slate-200 tabular-nums">
                             {totalSim}
                           </td>
-                          {topicCells.map(({ t, p, sc, hasSub }) => {
+                          {topicCells.map(({ t, p, sc, hasGraded, hasPending }) => {
                             const isFocused = focusedTopicId === t.id;
-                            const showScore = t.maxPoints > 0 && (hasSub || sc > 0);
+                            const showScore = t.maxPoints > 0 && (hasGraded || sc > 0);
                             return (
                               <td
                                 key={t.id}
                                 title={`${t.title} — ${
                                   p?.completed ? 'Пройдена' : 'Не отмечена'
                                 }${
-                                  showScore
-                                    ? `, ДЗ: ${sc}/${t.maxPoints} (${Math.round(
-                                        (sc / t.maxPoints) * 100
-                                      )}%)`
-                                    : ''
+                                  hasPending && !hasGraded
+                                    ? ', ДЗ: ждёт проверки учителя'
+                                    : showScore
+                                      ? `, ДЗ: ${sc}/${t.maxPoints}${
+                                          hasPending
+                                            ? ' (часть ждёт проверки)'
+                                            : ` (${Math.round((sc / t.maxPoints) * 100)}%)`
+                                        }`
+                                      : ''
                                 }${
                                   p?.sim_correct_count
                                     ? `, тренажёр: ${p.sim_correct_count}`
@@ -914,15 +1006,20 @@ export default function JournalClient({
                                   isFocused ? 'bg-indigo-50/50' : ''
                                 }`}
                               >
-                                {showScore ? (
+                                {hasPending && !showScore ? (
+                                  <span className="inline-block px-1.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-700 font-bold text-[11px]">
+                                    ⏳
+                                  </span>
+                                ) : showScore ? (
                                   <span
-                                    className={`inline-block px-1.5 py-0.5 rounded-md font-bold text-[11px] tabular-nums ${getScoreBadgeClasses(
-                                      sc,
-                                      t.maxPoints,
-                                      heatmapOn
-                                    )}`}
+                                    className={`inline-block px-1.5 py-0.5 rounded-md font-bold text-[11px] tabular-nums ${
+                                      hasPending
+                                        ? 'bg-sky-50 text-sky-800 border border-sky-200'
+                                        : getScoreBadgeClasses(sc, t.maxPoints, heatmapOn)
+                                    }`}
                                   >
                                     {sc}/{t.maxPoints}
+                                    {hasPending ? '⏳' : ''}
                                   </span>
                                 ) : p?.completed ? (
                                   <span className="inline-flex w-5 h-5 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 font-bold">
@@ -950,7 +1047,7 @@ export default function JournalClient({
                           colSpan={3}
                           className="px-3 py-2.5 text-center text-[11px] text-slate-500 border-r border-slate-200"
                         >
-                          По сдавшим
+                          По проверенным
                         </td>
                         {visibleTopics.map((t) => {
                           const st = topicHeatMap.get(t.id);
@@ -979,7 +1076,7 @@ export default function JournalClient({
                               onClick={() =>
                                 setFocusedTopicId((prev) => (prev === t.id ? null : t.id))
                               }
-                              title={`Сдали ${st.submittedCount} из ${visibleStudents.length} уч. · Средний балл: ${st.avgPct}%`}
+                              title={`Проверено ${st.submittedCount} из ${visibleStudents.length} уч. · Средний балл: ${st.avgPct}%`}
                               className={`px-1 py-2.5 text-center cursor-pointer ${
                                 isFocused ? 'bg-indigo-50/50' : ''
                               }`}
@@ -1076,9 +1173,7 @@ export default function JournalClient({
                             Код:{' '}
                             <button
                               type="button"
-                              onClick={() =>
-                                navigator.clipboard.writeText(cls.join_code)
-                              }
+                              onClick={() => copyWithToast(cls.join_code, 'Код класса')}
                               className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-mono font-bold hover:bg-indigo-100"
                               title="Нажми, чтобы скопировать код"
                             >

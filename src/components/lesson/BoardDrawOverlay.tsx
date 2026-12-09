@@ -1,7 +1,9 @@
 'use client';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { playSound } from '@/lib/audio/sound';
+import { showToast as showGlobalToast } from '@/lib/ui/feedbackStore';
 import {
   BOARD_COLORS,
   BOARD_WIDTHS,
@@ -106,7 +108,7 @@ interface Props {
   onMaterialSaved?: (material: Material) => void;
   onLayoutChange?: (mode: BoardViewMode) => void;
 }
-const supabase = useMemo(() => createClient(), []);
+
 const BRUSH_TOOLS: { id: BrushTool; label: string; Icon: typeof IconPen }[] = [
   { id: 'pen', label: 'Ручка', Icon: IconPen },
   { id: 'highlighter', label: 'Маркер', Icon: IconHighlighter },
@@ -172,6 +174,47 @@ function isValidElement(el: unknown): el is BoardElement {
   );
 }
 
+function loadStoredBoard(storageKey: string): {
+  pages: BoardPage[];
+  pageIdx: number;
+} {
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<StoredBoardSnapshot>;
+        if (Array.isArray(parsed.pages) && parsed.pages.length > 0) {
+          const restored: BoardPage[] = parsed.pages.slice(0, 10).map((p, idx) => ({
+            id: typeof p.id === 'string' ? p.id : `page-restored-${idx}`,
+            bg:
+              p.bg === 'grid' ||
+              p.bg === 'coords' ||
+              p.bg === 'chalk' ||
+              p.bg === 'plain'
+                ? p.bg
+                : 'grid',
+            elements: Array.isArray(p.elements)
+              ? p.elements.filter(isValidElement)
+              : [],
+            undoStack: [],
+            redoStack: [],
+          }));
+          return {
+            pages: restored,
+            pageIdx: Math.min(
+              Math.max(0, Number(parsed.pageIdx) || 0),
+              restored.length - 1
+            ),
+          };
+        }
+      }
+    } catch {
+      // Игнорируем ограничения приватного режима
+    }
+  }
+  return { pages: [createEmptyPage('grid')], pageIdx: 0 };
+}
+
 export default function BoardDrawOverlay({
   onExitBoard,
   topic = null,
@@ -179,16 +222,19 @@ export default function BoardDrawOverlay({
   onMaterialSaved,
   onLayoutChange,
 }: Props) {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mainCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const liveCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  const boardStorageKey = getBoardStorageKey(topic?.id);
+  const [initialBoard] = useState(() => loadStoredBoard(boardStorageKey));
+
   // Доска сразу открывается на весь экран (100%), доступен быстрый переход в «Сплит»
   const [viewMode, setViewMode] = useState<'full' | 'split'>('full');
-  const [pages, setPages] = useState<BoardPage[]>(() => [createEmptyPage('grid')]);
-  const [pageIdx, setPageIdx] = useState(0);
+  const [pages, setPages] = useState<BoardPage[]>(initialBoard.pages);
+  const [pageIdx, setPageIdx] = useState(initialBoard.pageIdx);
   const [camera, setCamera] = useState<BoardCamera>(DEFAULT_CAMERA);
 
   const [tool, setTool] = useState<BoardTool>('pen');
@@ -269,17 +315,19 @@ export default function BoardDrawOverlay({
 
   const pagesRef = useRef(pages);
   const safePageIdxRef = useRef(safePageIdx);
+  const storageKeyRef = useRef(boardStorageKey);
   const cameraRef = useRef(camera);
   const selectedIdsRef = useRef(selectedIds);
   const spacePressedRef = useRef(spacePressed);
-
-  const boardStorageKey = getBoardStorageKey(topic?.id);
-  const loadedStorageKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     pagesRef.current = pages;
     safePageIdxRef.current = safePageIdx;
   }, [pages, safePageIdx]);
+
+  useEffect(() => {
+    storageKeyRef.current = boardStorageKey;
+  }, [boardStorageKey]);
 
   useEffect(() => {
     cameraRef.current = camera;
@@ -293,74 +341,73 @@ export default function BoardDrawOverlay({
     spacePressedRef.current = spacePressed;
   }, [spacePressed]);
 
-  useEffect(() => {
-    if (openPopover !== 'more') setConfirmClear(false);
-  }, [openPopover]);
+  const [prevPopover, setPrevPopover] = useState<OpenPopover>(openPopover);
+  if (prevPopover !== openPopover) {
+    setPrevPopover(openPopover);
+    if (openPopover !== 'more' && confirmClear) {
+      setConfirmClear(false);
+    }
+  }
 
-  // Загрузка сохранённых листов темы
-  useEffect(() => {
-    loadedStorageKeyRef.current = null;
+  const [prevStorageKey, setPrevStorageKey] = useState(boardStorageKey);
+  if (prevStorageKey !== boardStorageKey) {
+    setPrevStorageKey(boardStorageKey);
+    const nextBoard = loadStoredBoard(boardStorageKey);
+    setPages(nextBoard.pages);
+    setPageIdx(nextBoard.pageIdx);
     setSelectedIds([]);
     setTextModal(null);
     setCamera(DEFAULT_CAMERA);
+  }
 
-    try {
-      const raw = window.localStorage.getItem(boardStorageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<StoredBoardSnapshot>;
-        if (Array.isArray(parsed.pages) && parsed.pages.length > 0) {
-          const restored: BoardPage[] = parsed.pages.slice(0, 10).map((p, idx) => ({
-            id: typeof p.id === 'string' ? p.id : `page-restored-${idx}`,
-            bg:
-              p.bg === 'grid' ||
-              p.bg === 'coords' ||
-              p.bg === 'chalk' ||
-              p.bg === 'plain'
-                ? p.bg
-                : 'grid',
-            elements: Array.isArray(p.elements)
-              ? p.elements.filter(isValidElement)
-              : [],
-            undoStack: [],
-            redoStack: [],
-          }));
-          setPages(restored);
-          setPageIdx(
-            Math.min(
-              Math.max(0, Number(parsed.pageIdx) || 0),
-              restored.length - 1
-            )
-          );
-          loadedStorageKeyRef.current = boardStorageKey;
-          return;
-        }
-      }
-    } catch {
-      // Игнорируем ограничения приватного режима
-    }
-
-    setPages([createEmptyPage('grid')]);
-    setPageIdx(0);
-    loadedStorageKeyRef.current = boardStorageKey;
-  }, [boardStorageKey]);
-
-  // Автосохранение листов
+  // Автосохранение листов с debounce (не блокирует 60 FPS во время перетаскивания/ластика)
   useEffect(() => {
-    if (loadedStorageKeyRef.current !== boardStorageKey) return;
-    try {
-      const snapshot: StoredBoardSnapshot = {
-        pageIdx: safePageIdx,
-        pages: pages.map((p) => ({
-          id: p.id,
-          bg: p.bg,
-          elements: p.elements,
-        })),
-      };
-      window.localStorage.setItem(boardStorageKey, JSON.stringify(snapshot));
-    } catch {
-      // Игнорируем переполнение localStorage
-    }
+    const timer = setTimeout(() => {
+      try {
+        const snapshot: StoredBoardSnapshot = {
+          pageIdx: safePageIdx,
+          pages: pages.map((p) => ({
+            id: p.id,
+            bg: p.bg,
+            elements: p.elements,
+          })),
+        };
+        window.localStorage.setItem(boardStorageKey, JSON.stringify(snapshot));
+      } catch {
+        // Игнорируем переполнение localStorage
+      }
+    }, 400);
+
+    return () => clearTimeout(timer);
   }, [pages, safePageIdx, boardStorageKey]);
+
+  // Финальное сохранение при закрытии доски или уходе со страницы
+  useEffect(() => {
+    const flushBoard = () => {
+      try {
+        const snapshot: StoredBoardSnapshot = {
+          pageIdx: safePageIdxRef.current,
+          pages: pagesRef.current.map((p) => ({
+            id: p.id,
+            bg: p.bg,
+            elements: p.elements,
+          })),
+        };
+        window.localStorage.setItem(
+          storageKeyRef.current,
+          JSON.stringify(snapshot)
+        );
+      } catch {
+        // Игнорируем переполнение localStorage
+      }
+    };
+
+    window.addEventListener('pagehide', flushBoard);
+    return () => {
+      window.removeEventListener('pagehide', flushBoard);
+      flushBoard();
+    };
+  }, []);
 
   useEffect(() => {
     onLayoutChange?.(viewMode);
@@ -1014,6 +1061,7 @@ export default function BoardDrawOverlay({
   }
 
   function handlePointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (e.button === 2) return;
     setOpenPopover('none');
     const { screenPt, worldPt, rect } = getScreenAndWorld(e);
 
@@ -1246,7 +1294,7 @@ export default function BoardDrawOverlay({
         p3: snap.point,
         filled: fillShapes,
         showMeasure: false,
-      }
+      };
     } else if (tool === 'circle') {
       activeDraftRef.current = {
         id,
@@ -1646,7 +1694,7 @@ export default function BoardDrawOverlay({
         .upload(path, blob, { contentType: 'image/png' });
 
       if (upErr) {
-        alert('Ошибка загрузки листа доски: ' + upErr.message);
+        showGlobalToast('Ошибка загрузки листа доски: ' + upErr.message, 'error');
         return;
       }
 
@@ -1674,7 +1722,12 @@ export default function BoardDrawOverlay({
         .single();
 
       if (dbErr || !created) {
-        alert('Ошибка сохранения в материалы урока: ' + dbErr?.message);
+        await supabase.storage.from('lesson-materials').remove([path]);
+        showGlobalToast(
+          'Ошибка сохранения в материалы урока: ' +
+            (dbErr?.message || 'неизвестная ошибка'),
+          'error'
+        );
         return;
       }
 
@@ -1691,7 +1744,7 @@ export default function BoardDrawOverlay({
   }
 
   function handleShadePointerMove(e: React.PointerEvent<HTMLDivElement>) {
-    if (e.buttons === 0 && e.pointerType === 'mouse') return;
+    if (e.buttons === 0 && e.pointerType !== 'touch') return;
     const container = containerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
@@ -1736,7 +1789,8 @@ export default function BoardDrawOverlay({
   );
   const singleSelected =
     selectedElements.length === 1 ? selectedElements[0] : null;
-  const showInspectorDock = selectedElements.length > 0 && openPopover !== 'brush' && openPopover !== 'shapes';
+  const showInspectorDock =
+    selectedElements.length > 0 && openPopover !== 'brush' && openPopover !== 'shapes';
 
   const canPinMeasure = selectedElements.some(
     (el) =>

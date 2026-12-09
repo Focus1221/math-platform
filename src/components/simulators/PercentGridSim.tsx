@@ -156,10 +156,17 @@ export default function PercentGridSim({ onResult }: Props) {
     setCells((prev) => prev.map((v, i) => (i === idx ? nextVal : v)));
   }
 
-  function handleCellEnter(idx: number) {
+  function handleGridPointerMove(e: React.PointerEvent<HTMLDivElement>) {
     if (isReadTask || dragValue === null) return;
+    const target = document.elementFromPoint(e.clientX, e.clientY);
+    const btn = target?.closest<HTMLElement>('[data-cell-idx]');
+    if (!btn) return;
+    const idx = Number(btn.dataset.cellIdx);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= 100) return;
     setCells((prev) =>
-      prev[idx] === dragValue ? prev : prev.map((v, i) => (i === idx ? dragValue : v))
+      prev[idx] === dragValue
+        ? prev
+        : prev.map((v, i) => (i === idx ? dragValue : v))
     );
   }
 
@@ -320,14 +327,17 @@ export default function PercentGridSim({ onResult }: Props) {
               </div>
             )}
 
-            <div className="grid grid-cols-10 gap-1 p-1.5 rounded-xl bg-slate-100 border border-slate-200 touch-none">
+            <div
+              onPointerMove={handleGridPointerMove}
+              className="grid grid-cols-10 gap-1 p-1.5 rounded-xl bg-slate-100 border border-slate-200 touch-none"
+            >
               {cells.map((filled, idx) => (
                 <button
                   key={idx}
                   type="button"
+                  data-cell-idx={idx}
                   disabled={isReadTask}
                   onPointerDown={() => handleCellDown(idx)}
-                  onPointerEnter={() => handleCellEnter(idx)}
                   className={`w-6 h-6 sm:w-7 sm:h-7 rounded-[5px] border transition-colors ${
                     filled
                       ? 'bg-indigo-600 border-indigo-700'
@@ -341,7 +351,7 @@ export default function PercentGridSim({ onResult }: Props) {
 
           {!isReadTask && (
             <div className="flex items-center justify-between w-full max-w-[320px] text-[11px] text-slate-500">
-              <span>Кликай по клеткам или жми «+10» слева</span>
+              <span>Кликай, проводи пальцем или жми «+10» слева</span>
               <button
                 type="button"
                 onClick={() => setCells(makeCells(0))}

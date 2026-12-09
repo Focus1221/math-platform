@@ -18,7 +18,7 @@ export function isSafeHttpUrl(rawUrl: string): boolean {
 }
 
 function resolveEmbed(rawUrl: string): {
-  mode: 'invalid' | 'image' | 'iframe';
+  mode: 'invalid' | 'image' | 'pdf' | 'iframe';
   embedUrl: string;
   hint?: string;
 } {
@@ -32,6 +32,15 @@ function resolveEmbed(rawUrl: string): {
   // Картинки
   if (/\.(png|jpe?g|webp|gif|svg)(\?|$)/i.test(lower)) {
     return { mode: 'image', embedUrl: url };
+  }
+
+  // PDF — открываем через <object>, т.к. <iframe sandbox> блокирует встроенный PDF-просмотрщик в Chrome/Edge
+  if (/\.pdf(\?|$)/i.test(lower)) {
+    return {
+      mode: 'pdf',
+      embedUrl: url,
+      hint: 'Просмотр PDF · если на телефоне файл не открылся, нажми «Открыть отдельно ↗»',
+    };
   }
 
   // Файлы PowerPoint, Word, Excel (из Supabase Storage или по прямой ссылке)
@@ -77,7 +86,7 @@ function resolveEmbed(rawUrl: string): {
     return { mode: 'iframe', embedUrl: `${url}${sep}embed` };
   }
 
-  // PDF, GeoGebra и остальные embed-ссылки
+  // GeoGebra и остальные embed-ссылки
   return { mode: 'iframe', embedUrl: url };
 }
 
@@ -151,6 +160,28 @@ export default function MaterialPreviewModal({ title, url, onClose }: Props) {
               alt={title}
               className="max-w-full max-h-full object-contain p-3"
             />
+          ) : mode === 'pdf' ? (
+            <object
+              data={embedUrl}
+              type="application/pdf"
+              aria-label={title}
+              className="w-full h-full bg-white"
+            >
+              <div className="h-full flex flex-col items-center justify-center p-6 text-center space-y-3">
+                <div className="text-4xl">📄</div>
+                <div className="text-sm font-extrabold text-slate-800">
+                  Встроенный просмотр PDF не поддерживается этим браузером
+                </div>
+                <a
+                  href={embedUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-tactile px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 text-white text-xs sm:text-sm font-extrabold"
+                >
+                  Открыть / скачать PDF ↗
+                </a>
+              </div>
+            </object>
           ) : (
             <iframe
               src={embedUrl}
