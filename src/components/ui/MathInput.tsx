@@ -32,8 +32,10 @@ export default function MathInput({
   const id = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [preferNative, setPreferNative] = useState(false);
+  const preferNativeRef = useRef(false);
 
   const handleSwitchNative = useCallback(() => {
+    preferNativeRef.current = true;
     setPreferNative(true);
     closeMathKeyboard(id);
     const el = inputRef.current;
@@ -44,7 +46,6 @@ export default function MathInput({
     el.focus();
   }, [id]);
 
-  // Синхронизируем внешние изменения (например, сброс поля при следующем примере)
   useEffect(() => {
     syncMathKeyboard(id, {
       value,
@@ -87,7 +88,6 @@ export default function MathInput({
       onSwitchNative: handleSwitchNative,
       inputRef,
     });
-    // Плавно поднимаем поле, чтобы нижняя клавиатура его не перекрыла
     setTimeout(() => {
       inputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }, 80);
@@ -107,10 +107,10 @@ export default function MathInput({
         value={value}
         placeholder={placeholder}
         onFocus={() => {
-          if (!preferNative) openDock();
+          if (!preferNativeRef.current) openDock();
         }}
         onClick={() => {
-          if (!preferNative) openDock();
+          if (!preferNativeRef.current) openDock();
         }}
         onChange={(e) => onChange(e.target.value)}
         className={`w-full pr-11 ${className}`}
@@ -123,6 +123,7 @@ export default function MathInput({
           onPointerDown={(e) => e.preventDefault()}
           onClick={() => {
             playSound('click');
+            preferNativeRef.current = false;
             setPreferNative(false);
             inputRef.current?.focus();
             openDock();

@@ -369,6 +369,8 @@ ${safeWish}
       maxOutputTokens: 8192,
       responseMimeType: 'application/json',
       responseSchema: SLIDES_SCHEMA,
+      timeoutMs: 28_000,
+      totalBudgetMs: 54_000,
       logLabel: 'Gemini slides',
     });
 
