@@ -71,9 +71,11 @@ const BAD_TEXT_PATTERNS = [
   { name: 'NaN', re: /\bNaN\b/ },
   { name: 'Infinity', re: /\bInfinity\b/ },
   { name: 'undefined', re: /\bundefined\b/ },
-  { name: '[object Object]', re: /\[object Object\]/ },
+  { name: '[object Object]', re: /[object Object]/ },
   { name: 'дробный мусор (1.3333)', re: /\d+\.\d{5,}/ },
   { name: 'опечатка падежа (стопкаа/подарока)', re: /(?:стопкаа|подарока)/i },
+  { name: 'согласование "в 5..9 раза"', re: /в\s+\*{0,2}\$?[56789]\$?\s+раза\b/i },
+  { name: 'согласование "3 одинаковых блокнотов"', re: /\*{0,2}\$?3\$?\s+одинаковых\s+блокнотов\b/i },
   { name: 'знаменатель 0 в LaTeX', re: /\\frac\{[^}]+\}\{0\}/ },
 ];
 
@@ -92,6 +94,7 @@ function checkTextQuality(text, fieldName, ctx, errors) {
 function run() {
   const generatorsMod = loadTsModule(path.join(SRC_ROOT, 'lib/math/generators/index.ts'));
   const arenaEngineMod = loadTsModule(path.join(SRC_ROOT, 'lib/arena/taskEngine.ts'));
+  const hwCheckMod = loadTsModule(path.join(SRC_ROOT, 'lib/homework/checkAnswer.ts'));
 
   const {
     GENERATOR_LIST,
@@ -99,6 +102,7 @@ function run() {
     isTaskAnswerCorrect,
   } = generatorsMod;
   const { createArenaDeckState, drawNextArenaCard } = arenaEngineMod;
+  const { isHomeworkAnswerMatch } = hwCheckMod;
 
   const difficulties = ['base', 'standard', 'pro'];
   const seedsPerLevel = 30;
@@ -132,6 +136,18 @@ function run() {
           );
         }
 
+        // Проверка на спойлер решения в диаграмме Эйлера–Венна
+        if (task.visual?.kind === 'venn') {
+          const allVennText = [
+            ...(task.visual.leftItems || []),
+            ...(task.visual.bothItems || []),
+            ...(task.visual.rightItems || []),
+          ].join(' ');
+          if (/только:\s*\d+/i.test(allVennText)) {
+            errors.push(`${ctx}: спойлер промежуточного решения в venn visual -> ${allVennText}`);
+          }
+        }
+
         if (!isTaskAnswerCorrect(task.answer, task)) {
           errors.push(`${ctx}: эталонный ответ "${task.answer}" не проходит isTaskAnswerCorrect`);
         }
@@ -161,6 +177,9 @@ function run() {
             }
             if (matchCount === 0) {
               errors.push(`${ctx}: ни один из options не совпадает с answer "${task.answer}"`);
+            }
+            if (matchCount > 1) {
+              errors.push(`${ctx}: сразу ${matchCount} вариантов проходят как верные для answer "${task.answer}"`);
             }
           }
         }
@@ -226,6 +245,35 @@ function run() {
         }
       }
     }
+  }
+
+  // 3. Проверка строгости единиц измерения (% / °) в тестовых вариантах
+  const unitChoiceTask = {
+    signature: 'unit-test',
+    kind: 'choice',
+    prompt: 'Выберите верный ответ',
+    options: ['30', '30%', '30°'],
+    answer: '30',
+    hint: 'hint',
+    steps: ['step'],
+    skillLabel: 'test',
+  };
+
+  if (
+    isTaskAnswerCorrect('30%', unitChoiceTask) ||
+    isTaskAnswerCorrect('30°', unitChoiceTask)
+  ) {
+    errors.push(
+      '[checkAnswer]: isTaskAnswerCorrect ложно засчитывает "30%"/"30°" для choice-ответа "30"'
+    );
+  }
+  if (
+    isHomeworkAnswerMatch('30%', '30', false) ||
+    isHomeworkAnswerMatch('30°', '30', false)
+  ) {
+    errors.push(
+      '[checkAnswer]: isHomeworkAnswerMatch (test) ложно засчитывает "30%"/"30°" вместо "30"'
+    );
   }
 
   console.log(`Генераторов проверено: ${GENERATOR_LIST.length}`);

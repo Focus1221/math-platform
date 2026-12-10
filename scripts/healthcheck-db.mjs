@@ -124,7 +124,9 @@ async function run() {
     { data: classrooms },
   ] = await Promise.all([
     admin.from('courses').select('id, slug, title, is_published'),
-    admin.from('topics').select('id, course_id, order_index, title, slides'),
+    admin
+      .from('topics')
+      .select('id, course_id, order_index, title, slides, is_assessment, sim_type'),
     admin
       .from('homework_tasks')
       .select('id, topic_id, type, options, question_md'),
@@ -200,6 +202,37 @@ async function run() {
     pass('Формат поля topics.slides', 'корректен');
   } else {
     fail('Повреждённый JSON в topics.slides', `тем с ошибкой: ${badSlides.length}`);
+  }
+
+  // Проверка на дубли order_index внутри курса (мусорные темы)
+  const seenOrder = new Set();
+  const dupTopics = [];
+  for (const t of topicList) {
+    const key = `${t.course_id}:${t.order_index}`;
+    if (seenOrder.has(key)) dupTopics.push(`#${t.order_index} "${t.title}"`);
+    seenOrder.add(key);
+  }
+  if (dupTopics.length === 0) {
+    pass('Уникальность order_index в topics', 'дублей нет');
+  } else {
+    fail('Дубли order_index в topics', dupTopics.join(', '));
+  }
+
+  // Проверка наличия sim_type для отдельных тренажёров
+  const simTypesInDb = new Set(topicList.map((t) => t.sim_type));
+  const missingSimTypes = ['percent_grid', 'diagrams'].filter(
+    (s) => !simTypesInDb.has(s)
+  );
+  if (missingSimTypes.length === 0) {
+    pass(
+      'Маппинг sim_type для тренажёров',
+      'percent_grid и diagrams привязаны к темам'
+    );
+  } else {
+    fail(
+      'Непривязанные sim_type в topics',
+      `в БД нет тем с sim_type: ${missingSimTypes.join(', ')} (прогресс уходит в тему №1)`
+    );
   }
 
   // 4. Проверка Storage-бакетов
@@ -450,6 +483,85 @@ async function run() {
         fail('RLS на courses (чтение)', readCourseErr.message);
       } else {
         pass('RLS на courses (чтение)', 'ученик видит список курсов');
+      }
+
+      // Проверка RLS: ученик НЕ может напрямую писать оценки в submissions
+      const anyTaskId = taskList[0]?.id ? String(taskList[0].id) : null;
+      if (anyTaskId) {
+        const { error: subWriteErr } = await anon.from('submissions').upsert(
+          {
+            task_id: anyTaskId,
+            student_id: tempUserId,
+            answer_text: 'rls_hack',
+            is_correct: true,
+            score: 999,
+            status: 'graded',
+          },
+          { onConflict: 'task_id,student_id' }
+        );
+        if (!subWriteErr) {
+          fail(
+            'RLS на submissions (прямая запись учеником)',
+            'УТЕЧКА: ученик смог сам записать score=999 и status=graded напрямую в БД!'
+          );
+        } else {
+          pass('RLS на submissions (прямая запись)', 'запись напрямую заблокирована');
+        }
+      }
+
+      // Проверка RLS: ученик НЕ может читать задания СОР/СОЧ до старта exam_attempts
+      const taskTopicIds = new Set(taskList.map((t) => String(t.topic_id)));
+      const assessmentTopic = topicList.find(
+        (t) => t.is_assessment && taskTopicIds.has(String(t.id))
+      );
+      if (assessmentTopic) {
+        const { data: leakedExamTasks, error: examRlsErr } = await anon
+          .from('homework_tasks')
+          .select('id, question_md')
+          .eq('topic_id', assessmentTopic.id)
+          .limit(1);
+
+        if (
+          !examRlsErr &&
+          Array.isArray(leakedExamTasks) &&
+          leakedExamTasks.length > 0
+        ) {
+          fail(
+            'RLS на homework_tasks (СОР/СОЧ до старта)',
+            'УТЕЧКА: ученик прочитал условия СОР/СОЧ напрямую из БД без запуска таймера!'
+          );
+        } else {
+          pass('RLS на homework_tasks (СОР/СОЧ)', 'условия скрыты на уровне БД');
+        }
+      }
+
+      // Проверка RLS: ученик НЕ может накрутить себе XP/badges или сменить classroom_id
+      const foreignClassId = (classrooms || [])[0]?.id || null;
+      await anon
+        .from('profiles')
+        .update({
+          xp: 99999,
+          badges: ['xp_500'],
+          ...(foreignClassId ? { classroom_id: foreignClassId } : {}),
+        })
+        .eq('id', tempUserId);
+
+      const { data: hackedProf } = await admin
+        .from('profiles')
+        .select('xp, classroom_id')
+        .eq('id', tempUserId)
+        .single();
+
+      if (
+        Number(hackedProf?.xp || 0) >= 99999 ||
+        (foreignClassId && hackedProf?.classroom_id === foreignClassId)
+      ) {
+        fail(
+          'RLS на profiles (защита XP и classroom_id)',
+          `УТЕЧКА: ученик изменил себе xp=${hackedProf?.xp}, classroom_id=${hackedProf?.classroom_id}`
+        );
+      } else {
+        pass('RLS на profiles (защита XP и classroom_id)', 'служебные поля защищены');
       }
 
       await anon.auth.signOut();

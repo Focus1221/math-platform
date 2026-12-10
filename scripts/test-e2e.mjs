@@ -178,12 +178,12 @@ async function run() {
       teacherPassword
     ));
 
-    // Создаём временный неопубликованный курс + 2 темы (обычную и СОР/СОЧ)
+    // Создаём временный неопубликованный курс (grade_number=11, чтобы не мешать поиску math-5 в /api/simulators/progress)
     const { data: cRow, error: cErr } = await admin
       .from('courses')
       .insert({
         slug: `e2e-math-${stamp}`,
-        grade_number: 5,
+        grade_number: 11,
         subject: 'Математика',
         title: 'E2E Тест',
         academic_year: '2026-2027',
@@ -490,6 +490,40 @@ async function run() {
       fail('POST /api/simulators/progress', `${simRes.status} ${JSON.stringify(simRes.json)}`);
     }
 
+    // Проверка ветки отдельной лаборатории /simulators без topicId (не должна падать в тему №1)
+    for (const simId of ['percent_grid', 'diagrams']) {
+      const labSimRes = await req('/api/simulators/progress', {
+        method: 'POST',
+        cookie: studentCookie,
+        body: { simId, isCorrect: true },
+      });
+      const resolvedId = labSimRes.json?.topicId;
+      const { data: resolvedTopic } = resolvedId
+        ? await admin
+            .from('topics')
+            .select('order_index, sim_type, title')
+            .eq('id', resolvedId)
+            .maybeSingle()
+        : { data: null };
+
+      if (
+        labSimRes.status === 200 &&
+        resolvedTopic &&
+        resolvedTopic.sim_type === simId &&
+        resolvedTopic.order_index !== 1
+      ) {
+        pass(
+          `POST /api/simulators/progress (lab: ${simId})`,
+          `привязан к теме №${resolvedTopic.order_index} (${resolvedTopic.title})`
+        );
+      } else {
+        fail(
+          `POST /api/simulators/progress (lab: ${simId})`,
+          `упал в fallback: topic=${JSON.stringify(resolvedTopic)}`
+        );
+      }
+    }
+
     const gamPost = await req('/api/student/gamification', {
       method: 'POST',
       cookie: studentCookie,
@@ -707,15 +741,24 @@ async function run() {
           extraWish: 'Сделай короткие понятные условия.',
         },
       });
-      if (genHwRes.status === 200 && genHwRes.json?.tasks?.length > 0) {
+      const genTasks = genHwRes.json?.tasks || [];
+      const brokenTasks = genTasks.filter(
+        (t) =>
+          (t.type === 'test' &&
+            (!Array.isArray(t.options) ||
+              t.options.length < 2 ||
+              !t.options.includes(t.correct_answer))) ||
+          (t.type === 'input' && !String(t.correct_answer || '').trim())
+      );
+      if (genHwRes.status === 200 && genTasks.length > 0 && brokenTasks.length === 0) {
         pass(
           'POST /api/teacher/generate-homework',
-          `сгенерировано заданий: ${genHwRes.json.tasks.length}`
+          `сгенерировано заданий: ${genTasks.length}, все ключи валидны`
         );
       } else {
         fail(
           'POST /api/teacher/generate-homework',
-          `${genHwRes.status} ${JSON.stringify(genHwRes.json)}`
+          `${genHwRes.status} brokenTasks=${brokenTasks.length} ${JSON.stringify(genHwRes.json)}`
         );
       }
 
@@ -779,7 +822,7 @@ async function run() {
       }
     }
 
-    // Проверка нового DELETE /api/teacher/homework
+    // Проверка DELETE /api/teacher/homework
     const delHwRes = await req(
       `/api/teacher/homework?id=${encodeURIComponent(inputTaskId)}`,
       { method: 'DELETE', cookie: teacherCookie }
@@ -850,6 +893,8 @@ async function run() {
       await cleanup(() => admin.from('courses').delete().eq('id', tempCourseId));
     }
     if (studentId) {
+      await cleanup(() => admin.from('topic_progress').delete().eq('student_id', studentId));
+      await cleanup(() => admin.from('lesson_stars').delete().eq('user_id', studentId));
       await cleanup(() => admin.auth.admin.deleteUser(studentId));
     }
     if (classroomId) {

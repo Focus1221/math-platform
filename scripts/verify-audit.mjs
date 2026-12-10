@@ -75,7 +75,6 @@ function findInterfaceDecl(sf, name) {
   return found;
 }
 
-// Загрузчик TS-модулей (как в scripts/test-generators.mjs) для runtime-проверок
 function resolveTsFile(specifier, fromFile) {
   let basePath;
   if (specifier.startsWith('@/')) {
@@ -232,7 +231,7 @@ check(2, 'CourseWorkspace.tsx ↔ sound.ts: отсутствующий эксп�
   return {
     confirmed: missing.length > 0,
     detail: missing.length
-      ? `Импортировано, но нет в sound.ts: ${missing.map((m) => `${m.name} (стр. ${m.line})`).join(', ')}. Экспорты sound.ts: [${Array.from(exported).join(', ')}]`
+      ? `Импортировано, но нет в sound.ts: ${missing.map((m) => `${m.name} (стр. ${m.line})`).join(', ')}.`
       : 'Все импорты из sound.ts существуют.',
   };
 });
@@ -250,7 +249,7 @@ check(3, 'HomeworkTab.tsx: задания СОР/СОЧ грузятся до с
     const initText = isExamVar.initializer.getText(sf);
     if (initText.includes('&& profile')) {
       issues.push(
-        `стр. ${lineOf(sf, isExamVar)}: isStudentExam требует profile → для гостя (profile=null) режим СОР/СОЧ = false`
+        `стр. ${lineOf(sf, isExamVar)}: isStudentExam требует profile → для гостя режим СОР/СОЧ = false`
       );
     }
   }
@@ -297,7 +296,7 @@ check(4, 'Журнал: непроверенные работы (pending_review)
   return {
     confirmed,
     detail: confirmed
-      ? `journal/page.tsx (стр. ${fetchSubs ? lineOf(page.sf, fetchSubs) : '?'}): select не запрашивает и не фильтрует status; TopicScoreEntry поля: [${props.join(', ')}]`
+      ? `journal/page.tsx: select не запрашивает status; TopicScoreEntry поля: [${props.join(', ')}]`
       : 'Поле status учитывается.',
   };
 });
@@ -324,11 +323,11 @@ check(5, 'Тренажёры/Арена: сырой LaTeX в task.answer выв�
   }
 
   const plainRenderHits = [];
- const targets = [
-  { file: 'src/components/arena/ArenaPlayerView.tsx', pattern: /(?<!content=)\{feedback\.text\}/ },
-  { file: 'src/components/simulators/TaskGeneratorSim.tsx', pattern: /(?<!content=)\{feedback\.text\}/ },
-  { file: 'src/components/lesson/scenes/LiveQuickCheck.tsx', pattern: /(?<!content=)\{task\.answer\}/ },
-];
+  const targets = [
+    { file: 'src/components/arena/ArenaPlayerView.tsx', pattern: /(?<!content=)\{feedback\.text\}/ },
+    { file: 'src/components/simulators/TaskGeneratorSim.tsx', pattern: /(?<!content=)\{feedback\.text\}/ },
+    { file: 'src/components/lesson/scenes/LiveQuickCheck.tsx', pattern: /(?<!content=)\{task\.answer\}/ },
+  ];
 
   for (const t of targets) {
     const txt = readFile(t.file);
@@ -343,7 +342,7 @@ check(5, 'Тренажёры/Арена: сырой LaTeX в task.answer выв�
   return {
     confirmed,
     detail: confirmed
-      ? `Сырой рендер в [${plainRenderHits.join(', ')}]; реальные ответы с LaTeX: ${latexExamples.join(' | ')}`
+      ? `Сырой рендер в [${plainRenderHits.join(', ')}]; примеры: ${latexExamples.join(' | ')}`
       : 'Проблема не подтверждена.',
   };
 });
@@ -370,9 +369,7 @@ check(6, 'MaterialPreviewModal.tsx: <iframe sandbox=...> без исключен
   });
 
   const resolveFn = findFnDecl(sf, 'resolveEmbed');
-  const handlesPdfSeparately = resolveFn
-    ? /\.pdf/.test(resolveFn.getText(sf))
-    : false;
+  const handlesPdfSeparately = resolveFn ? /\.pdf/.test(resolveFn.getText(sf)) : false;
 
   const confirmed = sandboxLine !== null && !handlesPdfSeparately;
   return {
@@ -398,7 +395,7 @@ check(7, 'TodayClient.tsx: activeHomework не отсекает старые п�
   return {
     confirmed,
     detail: confirmed
-      ? `стр. ${lineOf(sf, decl)}: фильтр проверяет просто наличие s.hwDueDate без ограничения по давности и статусу сдачи`
+      ? `стр. ${lineOf(sf, decl)}: фильтр проверяет просто наличие s.hwDueDate без ограничения по давности`
       : 'Фильтр срока сдачи ограничен.',
   };
 });
@@ -436,7 +433,7 @@ check(8, 'BoardDrawOverlay.tsx: localStorage.setItem без debounce на каж
   return {
     confirmed,
     detail: confirmed
-      ? `useEffect (стр. ${storageEffectLine}) синхронно пишет pages в localStorage без debounce, а handlePointerMove (стр. ${lineOf(sf, moveFn)}) обновляет pages на каждое движение`
+      ? `useEffect (стр. ${storageEffectLine}) синхронно пишет pages в localStorage без debounce`
       : 'Проблема не подтверждена.',
   };
 });
@@ -459,15 +456,14 @@ check(9, 'Арена: рассинхрон таймера (endsAt - Date.now()) 
   }
 
   const issues = [];
-  const hasServerClock =
-    roomProps.includes('hostNow') || roomProps.includes('serverNow');
+  const hasServerClock = roomProps.includes('hostNow') || roomProps.includes('serverNow');
   if (!hasServerClock && playerAst.text.includes('endsAt - Date.now()')) {
     issues.push('ArenaRoomState не передаёт hostNow, а клиент считает endsAt - Date.now()');
   }
 
   const joinGuard = /else\s+if\s*\(\s*!joinedInRoomRef\.current[\s\S]{0,160}joinedInRoomRef\.current\s*=\s*true/;
   if (joinGuard.test(playerAst.text)) {
-    issues.push('joinedInRoomRef ставится в true сразу при отправке player_join, не дожидаясь подтверждения в nextRoom.players');
+    issues.push('joinedInRoomRef ставится в true сразу при отправке player_join');
   }
 
   return {
@@ -485,12 +481,12 @@ check(10, 'Мобильный UX: протяжка в PercentGridSim и setTimeo
 
   const issues = [];
   if (gridText.includes('onPointerEnter') && !gridText.includes('elementFromPoint')) {
-    issues.push('PercentGridSim использует onPointerEnter без elementFromPoint (не работает протяжка на touch)');
+    issues.push('PercentGridSim использует onPointerEnter без elementFromPoint');
   }
 
   const switchFn = findVarDecl(inputAst.sf, 'handleSwitchNative');
   if (switchFn && /setTimeout[\s\S]*?\.focus\(\)/.test(switchFn.getText(inputAst.sf))) {
-    issues.push(`MathInput.tsx (стр. ${lineOf(inputAst.sf, switchFn)}): el.focus() вызывается внутри setTimeout (блокируется в iOS Safari)`);
+    issues.push(`MathInput.tsx (стр. ${lineOf(inputAst.sf, switchFn)}): el.focus() вызывается внутри setTimeout`);
   }
 
   return {
@@ -524,7 +520,7 @@ check(11, 'Storage и UI: HomeworkTab, BoardDrawOverlay, TheoryTab', () => {
       if (ts.isTryStatement(n) && n.finallyBlock) hasFinally = true;
     });
     if (!hasFinally) {
-      issues.push(`HomeworkTab.tsx:${lineOf(hw.sf, uploadFn)} handlePhotoUpload без try/finally (busy может залипнуть)`);
+      issues.push(`HomeworkTab.tsx:${lineOf(hw.sf, uploadFn)} handlePhotoUpload без try/finally`);
     }
   }
 
@@ -538,7 +534,7 @@ check(11, 'Storage и UI: HomeworkTab, BoardDrawOverlay, TheoryTab', () => {
 
   const shadeFn = findFnDecl(board.sf, 'handleShadePointerMove');
   if (shadeFn && shadeFn.getText(board.sf).includes("pointerType === 'mouse'")) {
-    issues.push(`BoardDrawOverlay.tsx:${lineOf(board.sf, shadeFn)} проверяет buttons===0 только для mouse (стилус pen двигает шторку при наведении)`);
+    issues.push(`BoardDrawOverlay.tsx:${lineOf(board.sf, shadeFn)} проверяет buttons===0 только для mouse`);
   }
 
   let fileInputHasRef = false;
@@ -566,7 +562,7 @@ check(11, 'Storage и UI: HomeworkTab, BoardDrawOverlay, TheoryTab', () => {
     }
   });
   if (fileInputLine && !fileInputHasRef) {
-    issues.push(`TheoryTab.tsx:${fileInputLine} <input type="file"> без ref (значение не сбрасывается после setFile(null))`);
+    issues.push(`TheoryTab.tsx:${fileInputLine} <input type="file"> без ref`);
   }
 
   return {
@@ -585,7 +581,7 @@ check(12, 'JournalClient.tsx: CSV пишет "3/5" (Excel→дата) и не э
 
   const issues = [];
   if (txt.includes('`${sc}/${t.maxPoints}`')) {
-    issues.push('баллы пишутся в формате "sc/max" (Excel превращает 3/5 в дату)');
+    issues.push('баллы пишутся в формате "sc/max"');
   }
   if (!/\[=\+\\-@\]|=\+/.test(txt)) {
     issues.push('esc() не экранирует ведущие =, +, -, @');
@@ -645,7 +641,7 @@ check(14, 'HomeworkTab.tsx + exam/attempt: пустой СОР/СОЧ (0 б.) н
   return {
     confirmed,
     detail: confirmed
-      ? `HomeworkTab.tsx:${lineOf(hw.sf, finishVar)} вызывает celebrate + onHomeworkSubmitted при returnedSubs.length > 0, а /api/exam/attempt создаёт checked-записи даже для пустых ответов`
+      ? `HomeworkTab.tsx:${lineOf(hw.sf, finishVar)} вызывает celebrate + onHomeworkSubmitted при returnedSubs.length > 0`
       : 'Пустые работы отсеиваются.',
   };
 });
@@ -679,6 +675,220 @@ check(15, 'SlideStudioPanel (max={4} у quiz) и TheoryTab (boardMode с LiveLes
   return {
     confirmed: issues.length > 0,
     detail: issues.join(' | ') || 'Не подтверждено.',
+  };
+});
+
+/* ============================================================================
+   16. SlideStudioPanel & HomeworkTab: контролируемые списки съедают разделители
+   ============================================================================ */
+check(16, 'SlideStudioPanel / HomeworkTab: .join() + .trim().filter(Boolean) съедает ввод', () => {
+  const issues = [];
+  for (const rel of [
+    'src/components/lesson/SlideStudioPanel.tsx',
+    'src/components/lesson/HomeworkTab.tsx',
+  ]) {
+    const txt = readFile(rel);
+    if (
+      /\.join\(['"](?:;\s*|\\n|,\s*)['"]\)[\s\S]{0,450}\.split\(['"](?:;|\\n|,)['"]\)[\s\S]{0,140}\.trim\(\)[\s\S]{0,80}\.filter\(Boolean\)/.test(
+        txt
+      )
+    ) {
+      issues.push(`${path.basename(rel)} парсит массив прямо в onChange с .trim().filter(Boolean)`);
+    }
+  }
+  return {
+    confirmed: issues.length > 0,
+    detail: issues.join(' | ') || 'Контролируемые списки работают без потери разделителей.',
+  };
+});
+
+/* ============================================================================
+   17. Арена: кулдаун хоста больше задержки следующей карточки у игрока
+   ============================================================================ */
+check(17, 'Арена: PLAYER_HIT_COOLDOWN_MS на хосте больше паузы выдачи карточки у игрока', () => {
+  const hostTxt = readFile('src/components/arena/ArenaHostView.tsx');
+  const playerTxt = readFile('src/components/arena/ArenaPlayerView.tsx');
+
+  const cooldownMatch = hostTxt.match(/PLAYER_HIT_COOLDOWN_MS\s*=\s*(\d+)/);
+  const delayMatch = playerTxt.match(
+    /dealNextCard\(latestRoom,\s*nextStreak\);[\s\S]{0,40}\},\s*(\d+)\)/
+  );
+
+  const cooldown = cooldownMatch ? Number(cooldownMatch[1]) : 0;
+  const playerDelay = delayMatch ? Number(delayMatch[1]) : 0;
+  const confirmed = cooldown > 0 && playerDelay > 0 && cooldown > playerDelay;
+
+  return {
+    confirmed,
+    detail: confirmed
+      ? `Хост дропает удары чаще ${cooldown}ms, а клиент выдаёт следующую карточку через ${playerDelay}ms`
+      : `Тайминги согласованы (cooldown=${cooldown}ms, delay=${playerDelay}ms).`,
+  };
+});
+
+/* ============================================================================
+   18. HomeworkTab: setPhotoUrls до submitAnswer (битое превью при 403/ошибке)
+   ============================================================================ */
+check(18, 'HomeworkTab.tsx: setPhotoUrls вызывается до подтверждения submitAnswer', () => {
+  const { sf } = parseAst('src/components/lesson/HomeworkTab.tsx');
+  const fn = findFnDecl(sf, 'handlePhotoUpload');
+  const txt = fn ? fn.getText(sf) : '';
+  const setUrlIdx = txt.indexOf('setPhotoUrls');
+  const submitIdx = txt.indexOf('submitAnswer(');
+  const confirmed = setUrlIdx !== -1 && submitIdx !== -1 && setUrlIdx < submitIdx;
+
+  return {
+    confirmed,
+    detail: confirmed
+      ? `HomeworkTab.tsx:${lineOf(sf, fn)} обновляет превью фото до ответа /api/homework/check`
+      : 'Порядок обновления превью корректен.',
+  };
+});
+
+/* ============================================================================
+   19. generate-homework: подмена correct_answer на options[0] без нормализации
+   ============================================================================ */
+check(19, 'generate-homework: sanitizeTasks подменяет ключ на options[0] при расхождении формата', () => {
+  const { sf } = parseAst('src/app/api/teacher/generate-homework/route.ts');
+  const fn = findFnDecl(sf, 'sanitizeTasks');
+  const txt = fn ? fn.getText(sf) : '';
+  const confirmed =
+    txt.includes('!options.includes(correct_answer)') &&
+    txt.includes('correct_answer = options[0]') &&
+    !txt.includes('isHomeworkAnswerMatch');
+
+  return {
+    confirmed,
+    detail: confirmed
+      ? `generate-homework/route.ts:${lineOf(sf, fn)} делает fallback на options[0] без isHomeworkAnswerMatch`
+      : 'Сопоставление вариантов использует нормализацию.',
+  };
+});
+
+/* ============================================================================
+   20. MaterialPreviewModal: PDF/Office с якорем #page=2 попадают в sandbox iframe
+   ============================================================================ */
+check(20, 'MaterialPreviewModal.tsx: регулярка .pdf не учитывает URL-якорь (#)', () => {
+  const txt = readFile('src/components/lesson/MaterialPreviewModal.tsx');
+  const confirmed = /\\\.pdf\(\\\?\|\$\)/.test(txt);
+  return {
+    confirmed,
+    detail: confirmed
+      ? 'Регулярка /\\.pdf(\\?|$)/i отправит URL вида file.pdf#page=2 в <iframe sandbox>'
+      : 'URL-якоря обработаны.',
+  };
+});
+
+/* ============================================================================
+   21. TheoryTab: можно создать пустой материал без файла и без ссылки
+   ============================================================================ */
+check(21, 'TheoryTab.tsx: handleAddMaterial позволяет создать материал без файла и ссылки', () => {
+  const { sf } = parseAst('src/components/lesson/TheoryTab.tsx');
+  const fn = findFnDecl(sf, 'handleAddMaterial');
+  const txt = fn ? fn.getText(sf) : '';
+  const checksEither = /!file\s*&&\s*!trimmedUrl/.test(txt);
+  return {
+    confirmed: !checksEither,
+    detail: !checksEither
+      ? `TheoryTab.tsx:${lineOf(sf, fn)} не проверяет (!file && !trimmedUrl)`
+      : 'Проверка наличия файла или ссылки присутствует.',
+  };
+});
+
+/* ============================================================================
+   22. SubmissionsReviewClient: счётчик pendingCount не учитывает classFilter
+   ============================================================================ */
+check(22, 'SubmissionsReviewClient.tsx: бейдж «Ждут» игнорирует выбранный класс', () => {
+  const { sf } = parseAst('src/components/teacher/SubmissionsReviewClient.tsx');
+  const decl = findVarDecl(sf, 'pendingCount');
+  const txt = decl ? decl.getText(sf) : '';
+  const confirmed = !txt.includes('classFilter');
+  return {
+    confirmed,
+    detail: confirmed
+      ? `SubmissionsReviewClient.tsx:${lineOf(sf, decl)} считает pendingCount по всем items без classFilter`
+      : 'pendingCount учитывает фильтр класса.',
+  };
+});
+
+/* ============================================================================
+   23. schema.json: опасные RLS-политики на submissions, homework_tasks, profiles
+   ============================================================================ */
+check(23, 'schema.json: дыры в RLS (submissions write, hw_tasks_read=true, profiles xp)', () => {
+  const schema = JSON.parse(readFile('schema.json'));
+  const policies = Array.isArray(schema.policies) ? schema.policies : [];
+  const issues = [];
+
+  if (
+    policies.some(
+      (p) =>
+        p.table === 'submissions' &&
+        p.cmd === 'INSERT' &&
+        String(p.with_check).includes('auth.uid()')
+    )
+  ) {
+    issues.push('submissions позволяет ученику прямой INSERT');
+  }
+  if (
+    policies.some(
+      (p) =>
+        p.table === 'submissions' &&
+        p.cmd === 'UPDATE' &&
+        String(p.qual).includes('auth.uid()')
+    )
+  ) {
+    issues.push('submissions позволяет ученику прямой UPDATE (перезапись score/status)');
+  }
+  if (
+    policies.some(
+      (p) =>
+        p.table === 'homework_tasks' &&
+        p.cmd === 'SELECT' &&
+        String(p.qual).trim() === 'true'
+    )
+  ) {
+    issues.push('homework_tasks открыты всем (qual: true), включая СОР/СОЧ до старта');
+  }
+  const profUpd = policies.find((p) => p.table === 'profiles' && p.cmd === 'UPDATE');
+  if (profUpd && !String(profUpd.with_check).includes('xp')) {
+    issues.push('profiles_update_own не защищает xp/badges/classroom_id от перезаписи');
+  }
+
+  return {
+    confirmed: issues.length > 0,
+    detail: issues.join(' | ') || 'RLS-политики в schema.json защищены.',
+  };
+});
+
+/* ============================================================================
+   24. courses/[slug]/page.tsx: CourseWorkspace без key={course.id}
+   ============================================================================ */
+check(24, 'courses/[slug]/page.tsx: <CourseWorkspace> без key={course.id} при смене курса', () => {
+  const { sf } = parseAst('src/app/courses/[slug]/page.tsx');
+  let workspaceLine = null;
+  let hasKey = false;
+
+  walk(sf, (n) => {
+    if (
+      (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) &&
+      ts.isIdentifier(n.tagName) &&
+      n.tagName.text === 'CourseWorkspace'
+    ) {
+      workspaceLine = lineOf(sf, n);
+      for (const attr of n.attributes.properties) {
+        if (ts.isJsxAttribute(attr) && attr.name.text === 'key') {
+          hasKey = true;
+        }
+      }
+    }
+  });
+
+  const confirmed = workspaceLine !== null && !hasKey;
+  return {
+    confirmed,
+    detail: confirmed
+      ? `courses/[slug]/page.tsx:${workspaceLine} рендерит <CourseWorkspace> без key={course.id} (state тем не сбрасывается)`
+      : 'CourseWorkspace имеет key.',
   };
 });
 
