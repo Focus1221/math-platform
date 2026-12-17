@@ -614,6 +614,12 @@ export default function JournalClient({
             >
               ← Сегодня
             </Link>
+            <Link
+  href="/teacher/fo"
+  className="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold transition"
+>
+  🎯 ФО по КСП
+</Link>
           </div>
         </div>
       </header>

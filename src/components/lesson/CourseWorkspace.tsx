@@ -865,7 +865,16 @@ export default function CourseWorkspace({
                 )}
               </div>
             )}
-
+{activeTopic && (
+  <Link
+    href={`/teacher/fo?topic=${activeTopic.id}`}
+    onClick={() => setTeacherMenuOpen(false)}
+    className="flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-emerald-50 text-xs font-bold text-slate-800"
+  >
+    <span>🎯</span>
+    <span>Оценивание по КСП (ФО)</span>
+  </Link>
+)}
             {!profile && !boardMode && (
               <Link
                 href="/login"

@@ -138,6 +138,20 @@ export default function AppNav({ profile }: Props) {
                       </div>
                     </Link>
                     <Link
+  href="/teacher/fo"
+  onClick={() => setTeacherMenuOpen(false)}
+  className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl hover:bg-emerald-50 text-xs font-bold text-slate-800 transition"
+>
+  <span className="text-base">🎯</span>
+  <div>
+    <div>Оценивание по КСП</div>
+    <div className="text-[10px] font-medium text-slate-500">
+      Дескрипторы, ФО 1–10 б., группы
+    </div>
+  </div>
+</Link>
+                    <Link
+                    
                       href="/teacher/submissions"
                       onClick={() => setTeacherMenuOpen(false)}
                       className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl hover:bg-amber-50 text-xs font-bold text-slate-800 transition"

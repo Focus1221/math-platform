@@ -1,5 +1,36 @@
 export type UserRole = 'student' | 'teacher';
+export interface KspDescriptor {
+  id: string;
+  short: string;
+  label: string;
+  max: number;
+}
 
+export interface KspStage {
+  id: string;
+  title: string;
+  isGroup?: boolean;
+  groupNames?: string[];
+  descriptors: KspDescriptor[];
+}
+
+export interface KspRubric {
+  maxTotal: number;
+  stages: KspStage[];
+}
+
+export interface LessonFoScore {
+  id?: string;
+  classroom_id: string;
+  topic_id: string;
+  student_id: string;
+  scores: Record<string, number>;
+  total_score: number;
+  is_absent: boolean;
+  group_no: number | null;
+  comment: string;
+  updated_at?: string;
+}
 export interface Profile {
   id: string;
   full_name: string;
