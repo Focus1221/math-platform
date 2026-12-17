@@ -1,0 +1,709 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Открытый урок № 74 | Математика 5 класс — Умножение и деление дробей</title>
+<style>
+  :root {
+    --emerald: #0f766e;
+    --teal: #14b8a6;
+    --sky: #0284c7;
+    --gold: #d97706;
+    --rose: #e11d48;
+    --ink: #0f172a;
+    --muted: #475569;
+    --card: rgba(255,255,255,0.97);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', system-ui, -apple-system, Roboto, Arial, sans-serif;
+    background: radial-gradient(circle at 15% 15%, #115e59 0%, #0a2e36 48%, #04151a 100%);
+    color: var(--ink);
+    height: 100vh; width: 100vw; overflow: hidden;
+    display: flex; flex-direction: column; user-select: none;
+  }
+  .orb { position: fixed; border-radius: 50%; filter: blur(85px); opacity: .24; pointer-events: none; z-index: 0; }
+  .o1 { width: 420px; height: 420px; background: #2dd4bf; top: -120px; left: -100px; }
+  .o2 { width: 380px; height: 380px; background: #f59e0b; bottom: -120px; right: -80px; }
+
+  /* Верхняя панель */
+  header {
+    position: relative; z-index: 20; height: 60px; padding: 0 22px;
+    display: flex; align-items: center; justify-content: space-between;
+    background: rgba(4,22,28,.78); backdrop-filter: blur(12px);
+    border-bottom: 1px solid rgba(255,255,255,.12); color: #fff;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; }
+  .badge { background: linear-gradient(135deg,#14b8a6,#0284c7); padding: 4px 12px; border-radius: 99px; font-size: 12px; font-weight: 800; }
+
+  /* Таймер */
+  .timer { display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,.1); padding: 5px 10px; border-radius: 99px; border: 1px solid rgba(255,255,255,.16); }
+  .t-val { font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 800; min-width: 60px; text-align: center; color: #5eead4; }
+  .t-val.warn { color: #fbbf24; }
+  .t-val.done { color: #fb7185; animation: pulse .7s infinite; }
+  .tb { background: rgba(255,255,255,.14); border: none; color: #fff; padding: 5px 9px; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: 700; transition: .2s; }
+  .tb:hover { background: rgba(255,255,255,.28); }
+  .tb.go { background: #0d9488; }
+  .tb.go:hover { background: #14b8a6; }
+
+  .prog { height: 4px; background: rgba(255,255,255,.12); z-index: 20; }
+  .prog > div { height: 100%; background: linear-gradient(90deg,#2dd4bf,#38bdf8,#fbbf24); width: 9%; transition: width .35s ease; }
+
+  /* Сцена и слайды */
+  main { position: relative; z-index: 10; flex: 1; display: flex; align-items: center; justify-content: center; padding: 18px 26px 14px; overflow: hidden; }
+  .slide {
+    display: none; width: 100%; max-width: 1240px; height: 100%; max-height: 750px;
+    background: var(--card); border-radius: 22px; box-shadow: 0 22px 55px rgba(4,24,30,.32);
+    padding: 28px 38px; flex-direction: column; overflow-y: auto;
+    animation: fadeUp .34s cubic-bezier(.22,1,.36,1); border: 1px solid rgba(255,255,255,.65);
+  }
+  .slide.active { display: flex; }
+  .slide.hero {
+    background: linear-gradient(135deg,#0b3b3c 0%,#0f5257 52%,#0c3547 100%);
+    color: #fff; justify-content: center; align-items: center; text-align: center;
+  }
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(14px) scale(.988); } to { opacity: 1; transform: none; } }
+  @keyframes pulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+  @keyframes pop { 0% { transform: scale(0); opacity: 0; } 70% { transform: scale(1.2); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+
+  /* Текст */
+  .tag {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 800;
+    text-transform: uppercase; letter-spacing: .8px; color: var(--emerald); background: #ccfbf1;
+    padding: 5px 13px; border-radius: 99px; width: fit-content; margin-bottom: 10px;
+  }
+  .hero .tag { background: rgba(255,255,255,.15); color: #99f6e4; border: 1px solid rgba(153,246,228,.35); }
+  h1 { font-size: clamp(28px, 3.8vw, 48px); line-height: 1.15; font-weight: 900; margin-bottom: 14px; }
+  h2 { font-size: clamp(22px, 2.5vw, 32px); font-weight: 800; margin-bottom: 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  h3 { font-size: 20px; font-weight: 800; }
+  p, li { font-size: 17px; line-height: 1.5; }
+  .sub { font-size: clamp(16px, 1.5vw, 20px); color: #cbd5e1; max-width: 820px; }
+
+  /* Математические дроби (настоящие, с горизонтальной чертой) */
+  .m { font-family: 'Cambria Math', 'Times New Roman', Georgia, serif; font-weight: 700; display: inline-flex; align-items: center; gap: .2em; vertical-align: middle; font-size: 1.15em; }
+  .m.xl { font-size: clamp(26px, 2.8vw, 38px); }
+  .m.lg { font-size: clamp(21px, 2vw, 27px); }
+  .w { display: inline-flex; align-items: center; gap: .08em; }
+  .f { display: inline-flex; flex-direction: column; align-items: center; line-height: 1.04; font-size: .86em; margin: 0 .06em; }
+  .f i { font-style: normal; border-bottom: 2.3px solid currentColor; padding: 0 .24em .06em; }
+  .f b { font-weight: 700; padding: .06em .24em 0; }
+
+  /* Сетки и карточки */
+  .g2 { display: grid; grid-template-columns: repeat(2,1fr); gap: 18px; flex: 1; align-content: center; }
+  .g3 { display: grid; grid-template-columns: repeat(3,1fr); gap: 16px; flex: 1; align-content: center; }
+  .g4 { display: grid; grid-template-columns: repeat(4,1fr); gap: 16px; flex: 1; align-content: center; }
+  .card {
+    background: #f8fafc; border: 2px solid #e2e8f0; border-radius: 18px; padding: 20px;
+    display: flex; flex-direction: column; gap: 11px; transition: .2s;
+  }
+  .card.teal { background: #f0fdfa; border-color: #99f6e4; }
+  .card.sky  { background: #f0f9ff; border-color: #bae6fd; }
+  .card.gold { background: #fffbeb; border-color: #fde68a; }
+  .card.rose { background: #fff1f2; border-color: #fecdd3; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 12px; border-radius: 99px; font-size: 13px; font-weight: 800; width: fit-content; }
+  .pill.teal { background: #ccfbf1; color: #0f766e; }
+  .pill.sky  { background: #e0f2fe; color: #0369a1; }
+  .pill.gold { background: #fef3c7; color: #b45309; }
+  .pill.rose { background: #ffe4e6; color: #be123c; }
+
+  /* Кнопки */
+  .btn { border: none; border-radius: 12px; padding: 11px 18px; font-size: 15px; font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 7px; transition: .2s; }
+  .btn-go   { background: linear-gradient(135deg,#0d9488,#0284c7); color: #fff; box-shadow: 0 7px 18px rgba(13,148,136,.3); }
+  .btn-go:hover { transform: translateY(-2px); }
+  .btn-gold { background: linear-gradient(135deg,#f59e0b,#d97706); color: #fff; box-shadow: 0 6px 16px rgba(217,119,6,.28); }
+  .btn-gold:hover { transform: translateY(-2px); }
+  .btn-out  { background: #fff; border: 2px solid #cbd5e1; color: #1e293b; }
+  .btn-out:hover { border-color: #0d9488; color: #0f766e; background: #f0fdfa; }
+
+  /* 3D Флип-карточки */
+  .flip { perspective: 1000px; height: 220px; cursor: pointer; }
+  .flip-in { position: relative; width: 100%; height: 100%; transition: transform .55s cubic-bezier(.22,1,.36,1); transform-style: preserve-3d; }
+  .flip.on .flip-in { transform: rotateY(180deg); }
+  .ff, .fb {
+    position: absolute; inset: 0; backface-visibility: hidden; border-radius: 20px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px;
+    box-shadow: 0 10px 24px rgba(15,23,42,.08);
+  }
+  .ff { background: linear-gradient(145deg,#f0fdfa,#fff); border: 2.5px solid #5eead4; }
+  .fb { background: linear-gradient(145deg,#0f766e,#0369a1); color: #fff; transform: rotateY(180deg); }
+
+  /* Скрытые эталоны */
+  .rev { margin-top: auto; padding: 13px 15px; border-radius: 14px; background: #ecfdf5; border: 2px dashed #10b981; display: none; animation: fadeUp .25s ease; }
+  .rev.show { display: block; }
+
+  /* Вкладки групп */
+  .tabs { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+  .tab { padding: 11px 20px; border-radius: 13px; border: 2px solid #cbd5e1; background: #fff; font-size: 15px; font-weight: 800; cursor: pointer; color: #334155; transition: .2s; }
+  .tab.active { background: linear-gradient(135deg,#0f766e,#0284c7); color: #fff; border-color: transparent; box-shadow: 0 7px 16px rgba(15,118,110,.26); }
+  .panel { display: none; flex: 1; flex-direction: column; gap: 14px; }
+  .panel.active { display: flex; animation: fadeUp .25s ease; }
+
+  /* ИИ-тьютор */
+  .ai-box { padding: 14px 16px; border-radius: 14px; background: #eff6ff; border-left: 5px solid #0284c7; font-size: 16px; line-height: 1.48; min-height: 82px; display: flex; align-items: center; }
+
+  /* Таблица ФО */
+  table.fo { width: 100%; border-collapse: collapse; font-size: 16px; background: #fff; border-radius: 14px; overflow: hidden; box-shadow: 0 4px 16px rgba(15,23,42,.06); }
+  table.fo th, table.fo td { padding: 12px 16px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+  table.fo th { background: #0f766e; color: #fff; font-weight: 800; }
+  table.fo tr:last-child td { font-weight: 900; background: #f0fdfa; border-bottom: none; }
+
+  /* Рефлексия: Живое Дерево */
+  .tree-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 22px; flex: 1; align-items: center; }
+  .tree-box {
+    background: linear-gradient(180deg,#e0f2fe 0%,#f0fdfa 74%,#bbf7d0 100%);
+    border-radius: 22px; border: 2px solid #99f6e4; height: 100%; min-height: 360px;
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+  }
+  .vbtn {
+    width: 100%; padding: 15px 18px; border-radius: 16px; border: 2px solid transparent;
+    cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    font-size: 16px; font-weight: 700; text-align: left; transition: transform .12s;
+  }
+  .vbtn:active { transform: scale(.97); }
+  .vbtn.g { background: #dcfce7; border-color: #4ade80; color: #14532d; }
+  .vbtn.y { background: #fef3c7; border-color: #fbbf24; color: #78350f; }
+  .vbtn.b { background: #e0f2fe; border-color: #38bdf8; color: #0c4a6e; }
+  .vcnt { font-size: 23px; font-weight: 900; background: rgba(255,255,255,.88); padding: 4px 14px; border-radius: 99px; min-width: 48px; text-align: center; }
+  .leaf-pop { transform-box: fill-box; transform-origin: center; animation: pop .38s ease forwards; }
+
+  /* Нижняя панель */
+  footer {
+    position: relative; z-index: 20; height: 58px; padding: 0 24px;
+    display: flex; align-items: center; justify-content: space-between;
+    background: rgba(4,22,28,.78); backdrop-filter: blur(12px);
+    border-top: 1px solid rgba(255,255,255,.12);
+  }
+  .dots { display: flex; gap: 7px; }
+  .dot { width: 10px; height: 10px; border-radius: 99px; background: rgba(255,255,255,.28); border: none; cursor: pointer; transition: .25s; }
+  .dot.active { width: 30px; background: #2dd4bf; }
+  .nbtn { background: rgba(255,255,255,.14); color: #fff; border: 1px solid rgba(255,255,255,.2); padding: 8px 18px; border-radius: 11px; font-size: 14px; font-weight: 700; cursor: pointer; transition: .2s; }
+  .nbtn:hover:not(:disabled) { background: #0d9488; border-color: #2dd4bf; }
+  .nbtn:disabled { opacity: .35; cursor: not-allowed; }
+
+  @media (max-width: 960px) {
+    .g4 { grid-template-columns: repeat(2,1fr); }
+    .g3, .g2, .tree-grid { grid-template-columns: 1fr; }
+    .slide { padding: 18px; }
+  }
+</style>
+</head>
+<body>
+<div class="orb o1"></div><div class="orb o2"></div>
+
+<header>
+  <div class="brand">
+    <span class="badge">5 КЛАСС • МАТЕМАТИКА</span>
+    <span>Урок № 74 • 18.12.2026</span>
+  </div>
+  <div class="timer">
+    <span>⏱</span>
+    <span id="tDisp" class="t-val">04:00</span>
+    <button class="tb" onclick="setT(60)">1м</button>
+    <button class="tb" onclick="setT(240)">4м</button>
+    <button class="tb" onclick="setT(360)">6м</button>
+    <button id="tBtn" class="tb go" onclick="togT()">▶ Старт</button>
+    <button class="tb" onclick="resT()">↺</button>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px;">
+    <span id="sCnt" style="font-size:14px;font-weight:700;color:#cbd5e1;">1 / 11</span>
+    <button class="tb" onclick="fs()">⛶ Экран</button>
+  </div>
+</header>
+<div class="prog"><div id="pBar"></div></div>
+
+<main>
+  <!-- СЛАЙД 1: ТИТУЛЬНЫЙ -->
+  <section class="slide hero active">
+    <div class="tag">🌿 Открытый урок • Экспедиция «Таза Қазақстан» • Адал азамат</div>
+    <h1>Умножение и деление<br>обыкновенных дробей и смешанных чисел</h1>
+    <p class="sub">
+      Раздел 5.2A «Действия над обыкновенными дробями» • Цель обучения: <strong>5.1.2.23</strong><br>
+      <em>«Точность в вычислениях — честный результат и забота о родном крае»</em>
+    </p>
+    <div style="display:flex;gap:12px;margin-top:26px;flex-wrap:wrap;justify-content:center;">
+      <span class="pill" style="background:rgba(45,212,191,.2);color:#99f6e4;font-size:15px;">💧 Мөлдір бұлақ</span>
+      <span class="pill" style="background:rgba(251,191,36,.2);color:#fde68a;font-size:15px;">🌿 Жасыл аймақ</span>
+      <span class="pill" style="background:rgba(56,189,248,.2);color:#bae6fd;font-size:15px;">♻️ Таза өлке</span>
+      <span class="pill" style="background:rgba(255,255,255,.16);color:#fff;font-size:15px;">⚖️ Закон и порядок</span>
+    </div>
+    <button class="btn btn-gold" style="margin-top:32px;font-size:18px;padding:14px 32px;" onclick="go(1)">Начать экспедицию ➜</button>
+  </section>
+
+  <!-- СЛАЙД 2: ЗАКОН И ПОРЯДОК + ЦЕЛИ -->
+  <section class="slide">
+    <div class="tag">⚖️ Этап 1 • Вызов и целеполагание (5 мин)</div>
+    <h2>Закон и порядок в жизни и в математике</h2>
+    <div class="g2">
+      <div class="card sky">
+        <span class="pill sky">📜 Конституция РК и «Адал азамат»</span>
+        <h3 style="color:#0c4a6e;">Почему правила едины для всех?</h3>
+        <p>В нашем государстве главный закон — <strong>Конституция РК</strong>: права, обязанности и требования справедливы и едины для каждого.</p>
+        <p>В математике <strong>порядок действий и алгоритм деления дробей</strong> — такой же строгий закон. А принцип <strong>«Адал азамат»</strong> — это честный самостоятельный труд и взаимопомощь.</p>
+      </div>
+      <div class="card teal">
+        <span class="pill teal">🎯 Цели урока (5.1.2.23)</span>
+        <h3 style="color:#115e59;">Сегодня мы научимся:</h3>
+        <ul style="padding-left:20px;display:flex;flex-direction:column;gap:8px;">
+          <li>Уверенно <strong>умножать и делить</strong> обыкновенные дроби и смешанные числа;</li>
+          <li>Находить и объяснять <strong>ошибки</strong> с помощью ИИ-тьютора;</li>
+          <li>Решать <strong>эко-задачи «Таза Қазақстан»</strong> в группах;</li>
+          <li>Честно оценить свою работу по шкале <strong>1–10 баллов</strong>.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- СЛАЙД 3: БЛИЦ-РАЗМИНКА -->
+  <section class="slide">
+    <div class="tag">⚡ Разминка • Устный счёт</div>
+    <h2>
+      <span>Назови взаимно обратное число</span>
+      <button class="btn btn-out" onclick="flipAll()">🔄 Перевернуть все</button>
+    </h2>
+    <div class="g4">
+      <div class="flip" onclick="this.classList.toggle('on')"><div class="flip-in">
+        <div class="ff"><span class="pill teal">№ 1</span><span class="m xl"><span class="f"><i>3</i><b>7</b></span></span><small style="color:#64748b">Кликни для проверки</small></div>
+        <div class="fb"><small>Обратное число:</small><span class="m xl"><span class="f"><i>7</i><b>3</b></span> = <span class="w">2<span class="f"><i>1</i><b>3</b></span></span></span></div>
+      </div></div>
+      <div class="flip" onclick="this.classList.toggle('on')"><div class="flip-in">
+        <div class="ff"><span class="pill sky">№ 2</span><span class="m xl">5</span><small style="color:#64748b">Кликни для проверки</small></div>
+        <div class="fb"><small>Обратное число:</small><span class="m xl"><span class="f"><i>1</i><b>5</b></span></span></div>
+      </div></div>
+      <div class="flip" onclick="this.classList.toggle('on')"><div class="flip-in">
+        <div class="ff"><span class="pill gold">№ 3</span><span class="m xl"><span class="w">1<span class="f"><i>2</i><b>3</b></span></span></span><small style="color:#64748b">Кликни для проверки</small></div>
+        <div class="fb"><small>1 целая 2/3 = 5/3 ➜</small><span class="m xl"><span class="f"><i>3</i><b>5</b></span></span></div>
+      </div></div>
+      <div class="flip" onclick="this.classList.toggle('on')"><div class="flip-in">
+        <div class="ff"><span class="pill rose">№ 4</span><span class="m xl"><span class="w">2<span class="f"><i>1</i><b>4</b></span></span></span><small style="color:#64748b">Кликни для проверки</small></div>
+        <div class="fb"><small>2 целых 1/4 = 9/4 ➜</small><span class="m xl"><span class="f"><i>4</i><b>9</b></span></span></div>
+      </div></div>
+    </div>
+    <p style="text-align:center;margin-top:14px;font-weight:700;color:#0f766e;">💡 Произведение взаимно обратных чисел всегда равно 1!</p>
+  </section>
+
+  <!-- СЛАЙД 4: 3 ЗОЛОТЫХ ЗАКОНА -->
+  <section class="slide">
+    <div class="tag">🧭 Этап 2 • Актуализация алгоритма</div>
+    <h2>3 золотых закона умножения и деления дробей</h2>
+    <div class="g3">
+      <div class="card gold">
+        <span class="pill gold">ШАГ 1 • ПЕРЕВОД</span>
+        <h3>Смешанное ➜ Неправильная</h3>
+        <p>Переведи все смешанные числа в неправильные дроби:</p>
+        <div class="m lg" style="justify-content:center;padding:12px;background:#fff;border-radius:12px;">
+          <span class="w">a<span class="f"><i>b</i><b>c</b></span></span> = <span class="f"><i>a · c + b</i><b>c</b></span>
+        </div>
+        <p style="color:#92400e;font-weight:700;font-size:15px;">Целое × знаменатель + числитель.</p>
+      </div>
+      <div class="card sky">
+        <span class="pill sky">ШАГ 2 • ДЕЛЕНИЕ</span>
+        <h3>Умножай на обратную!</h3>
+        <p>Первую дробь <strong>оставь</strong>, «:» замени на «·», а <strong>вторую переверни</strong>:</p>
+        <div class="m lg" style="justify-content:center;padding:12px;background:#fff;border-radius:12px;">
+          <span class="f"><i>a</i><b>b</b></span> : <span class="f"><i>c</i><b>d</b></span> = <span class="f"><i>a</i><b>b</b></span> · <span class="f"><i>d</i><b>c</b></span>
+        </div>
+        <p style="color:#0369a1;font-weight:700;font-size:15px;">⚠️ Первую дробь (делимое) НЕ переворачивай!</p>
+      </div>
+      <div class="card teal">
+        <span class="pill teal">ШАГ 3 • СОКРАЩЕНИЕ</span>
+        <h3>Сначала сократи!</h3>
+        <p>Под общей чертой сократи верх с низом, умножь и выдели целую часть:</p>
+        <div class="m lg" style="justify-content:center;padding:12px;background:#fff;border-radius:12px;">
+          <span class="f"><i>a · d</i><b>b · c</b></span>
+        </div>
+        <p style="color:#0f766e;font-weight:700;font-size:15px;">✅ Сокращаем только числитель со знаменателем!</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- СЛАЙД 5: ЗАДАНИЕ 1 (В ПАРАХ) -->
+  <section class="slide">
+    <div class="tag">🤝 Задание 1 • Экспресс-практика в парах (до 2 баллов ФО)</div>
+    <h2>
+      <span>Реши самостоятельно → проверь соседа</span>
+      <button class="btn btn-gold" onclick="setT(240);startT()">⏱ Таймер 4 мин</button>
+    </h2>
+    <div class="g2">
+      <div class="card teal">
+        <span class="pill teal">Пример А • 1 балл</span>
+        <div class="m xl" style="justify-content:center;padding:22px 0;">
+          <span class="w">2<span class="f"><i>2</i><b>5</b></span></span> · <span class="f"><i>5</i><b>8</b></span> = ?
+        </div>
+        <button class="btn btn-out" onclick="rev('r1a')">👁 Показать эталон</button>
+        <div id="r1a" class="rev">
+          <div class="m lg" style="color:#065f46;"><span class="f"><i>12</i><b>5</b></span> · <span class="f"><i>5</i><b>8</b></span> = <span class="f"><i>3</i><b>2</b></span> = <span class="w">1<span class="f"><i>1</i><b>2</b></span></span></div>
+          <p style="font-size:14px;color:#047857;margin-top:4px;">Сократили 5 и 5 на 5; 12 и 8 на 4.</p>
+        </div>
+      </div>
+      <div class="card sky">
+        <span class="pill sky">Пример Б • 1 балл</span>
+        <div class="m xl" style="justify-content:center;padding:22px 0;">
+          <span class="w">3<span class="f"><i>1</i><b>3</b></span></span> : <span class="f"><i>5</i><b>6</b></span> = ?
+        </div>
+        <button class="btn btn-out" onclick="rev('r1b')">👁 Показать эталон</button>
+        <div id="r1b" class="rev">
+          <div class="m lg" style="color:#065f46;"><span class="f"><i>10</i><b>3</b></span> · <span class="f"><i>6</i><b>5</b></span> = <span class="f"><i>2 · 2</i><b>1 · 1</b></span> = 4</div>
+          <p style="font-size:14px;color:#047857;margin-top:4px;">Умножили на 6/5, сократили 10 с 5 и 6 с 3.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- СЛАЙД 6: ЦИФРОВОЙ ИИ-ТЬЮТОР -->
+  <section class="slide">
+    <div class="tag">🤖 Задание 2 • Цифровой сценарий с ИИ-тьютором (до 2 баллов ФО)</div>
+    <h2>Детектив ошибок: проверь решение Робота!</h2>
+    <div class="g2" style="align-items:stretch;">
+      <div class="card rose">
+        <span class="pill rose">🚨 Решение Робота (2 ошибки!)</span>
+        <div class="m lg" style="justify-content:center;padding:10px;background:#fff;border-radius:12px;">
+          <span class="w">2<span class="f"><i>1</i><b>4</b></span></span> : <span class="w">1<span class="f"><i>1</i><b>2</b></span></span> · <span class="f"><i>4</i><b>9</b></span>
+        </div>
+        <div style="background:rgba(255,255,255,.78);padding:13px;border-radius:12px;line-height:1.7;color:#881337;">
+          <b>Шаг 1:</b> Перевёл: <span class="m"><span class="f"><i>9</i><b>4</b></span> : <span class="f"><i>3</i><b>2</b></span> · <span class="f"><i>4</i><b>9</b></span></span><br>
+          <b>Шаг 2:</b> Сначала умножил: <span class="m"><span class="f"><i>3</i><b>2</b></span> · <span class="f"><i>4</i><b>9</b></span> = <span class="f"><i>2</i><b>3</b></span></span><br>
+          <b>Шаг 3:</b> Затем разделил: <span class="m"><span class="f"><i>9</i><b>4</b></span> : <span class="f"><i>2</i><b>3</b></span> = <span class="f"><i>4</i><b>9</b></span> · <span class="f"><i>2</i><b>3</b></span> = <span class="f"><i>8</i><b>27</b></span></span>
+        </div>
+        <p style="font-weight:800;color:#be123c;font-size:15px;">🔎 Сначала найди обе ошибки САМ и запиши верный ответ!</p>
+      </div>
+
+      <div class="card sky">
+        <span class="pill sky">🧠 ИИ-тьютор (Сократовский режим — без готовых ответов!)</span>
+        <div id="aiMsg" class="ai-box">
+          👋 Привет! Я не даю готовых ответов — я помогаю думать. Сначала попробуй найти ошибки сам, а если нужна наводка — нажми на подсказку ниже.
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button class="btn btn-out" onclick="aiHint(1)">💡 Подсказка 1 (Порядок)</button>
+          <button class="btn btn-out" onclick="aiHint(2)">💡 Подсказка 2 (Деление)</button>
+        </div>
+        <button class="btn btn-go" style="margin-top:auto;" onclick="rev('rAi')">✅ Открыть честный разбор (после объяснения)</button>
+        <div id="rAi" class="rev">
+          <p style="font-size:15px;color:#065f46;margin-bottom:6px;">
+            <b>Ошибка 1:</b> умножение и деление равноправны — решаем <b>слева направо</b>.<br>
+            <b>Ошибка 2:</b> в Шаге 3 Робот перевернул <b>делимое</b> вместо делителя.
+          </p>
+          <div class="m lg" style="color:#065f46;">
+            <span class="f"><i>9</i><b>4</b></span> : <span class="f"><i>3</i><b>2</b></span> · <span class="f"><i>4</i><b>9</b></span> = <span class="f"><i>9</i><b>4</b></span> · <span class="f"><i>2</i><b>3</b></span> · <span class="f"><i>4</i><b>9</b></span> = <span class="f"><i>3</i><b>2</b></span> · <span class="f"><i>4</i><b>9</b></span> = <span class="f"><i>2</i><b>3</b></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- СЛАЙД 7: ГРУППОВЫЕ ЭКО-ПРОЕКТЫ -->
+  <section class="slide">
+    <div class="tag">🌍 Задание 3 • Групповые эко-проекты «Таза Қазақстан» (до 3 баллов ФО)</div>
+    <h2>
+      <span>Решите эко-кейс своей группы и защитите решение</span>
+      <button class="btn btn-gold" onclick="setT(360);startT()">⏱ Таймер 6 мин</button>
+    </h2>
+    <div class="tabs">
+      <button class="tab active" onclick="openTab(0,this)">💧 Группа 1: Мөлдір бұлақ</button>
+      <button class="tab" onclick="openTab(1,this)">🌿 Группа 2: Жасыл аймақ</button>
+      <button class="tab" onclick="openTab(2,this)">♻️ Группа 3: Таза өлке</button>
+    </div>
+
+    <div class="panel active card sky">
+      <span class="pill sky">💧 Экономия воды в школьной теплице</span>
+      <p style="font-size:19px;">Система капельного полива расходует <span class="m"><span class="w">1<span class="f"><i>3</i><b>4</b></span></span></span> л воды за 1 час.<br>
+      <b>1)</b> Сколько часов сможет работать полив, если в эко-баке собрано <span class="m"><span class="w">10<span class="f"><i>1</i><b>2</b></span></span></span> л дождевой воды?<br>
+      <b>2)</b> Сколько литров воды понадобится на <span class="m"><span class="w">2<span class="f"><i>2</i><b>7</b></span></span></span> часа такого полива?</p>
+      <button class="btn btn-out" style="width:fit-content;" onclick="rev('rg1')">👁 Проверить решение Группы 1</button>
+      <div id="rg1" class="rev">
+        <div class="m lg" style="color:#065f46;">1) <span class="w">10<span class="f"><i>1</i><b>2</b></span></span> : <span class="w">1<span class="f"><i>3</i><b>4</b></span></span> = <span class="f"><i>21</i><b>2</b></span> · <span class="f"><i>4</i><b>7</b></span> = 6 (ч) &nbsp;&nbsp;|&nbsp;&nbsp; 2) <span class="w">1<span class="f"><i>3</i><b>4</b></span></span> · <span class="w">2<span class="f"><i>2</i><b>7</b></span></span> = <span class="f"><i>7</i><b>4</b></span> · <span class="f"><i>16</i><b>7</b></span> = 4 (л)</div>
+      </div>
+    </div>
+
+    <div class="panel card teal">
+      <span class="pill teal">🌿 Озеленение школьной аллеи</span>
+      <p style="font-size:19px;">Пятиклассники высаживают саженцы вдоль школьной аллеи длиной <span class="m"><span class="w">13<span class="f"><i>1</i><b>2</b></span></span></span> м. На каждый участок под один саженец отводится <span class="m"><span class="w">1<span class="f"><i>1</i><b>2</b></span></span></span> м.<br>
+      <b>1)</b> Сколько участков для саженцев получится на аллее?<br>
+      <b>2)</b> Сколько килограммов эко-удобрения нужно на все участки, если на один участок требуется <span class="m"><span class="f"><i>2</i><b>3</b></span></span> кг?</p>
+      <button class="btn btn-out" style="width:fit-content;" onclick="rev('rg2')">👁 Проверить решение Группы 2</button>
+      <div id="rg2" class="rev">
+        <div class="m lg" style="color:#065f46;">1) <span class="w">13<span class="f"><i>1</i><b>2</b></span></span> : <span class="w">1<span class="f"><i>1</i><b>2</b></span></span> = <span class="f"><i>27</i><b>2</b></span> · <span class="f"><i>2</i><b>3</b></span> = 9 (уч.) &nbsp;&nbsp;|&nbsp;&nbsp; 2) 9 · <span class="f"><i>2</i><b>3</b></span> = 6 (кг)</div>
+      </div>
+    </div>
+
+    <div class="panel card gold">
+      <span class="pill gold">♻️ Раздельный сбор и «Адал еңбек»</span>
+      <p style="font-size:19px;">На школьной эко-акции класс собрал <span class="m"><span class="w">12<span class="f"><i>3</i><b>5</b></span></span></span> кг макулатуры и связал её в пачки по <span class="m"><span class="w">1<span class="f"><i>2</i><b>5</b></span></span></span> кг.<br>
+      <b>1)</b> Сколько полных пачек получилось?<br>
+      <b>2)</b> Каждая пачка условно помогает сохранить <span class="m"><span class="f"><i>1</i><b>3</b></span></span> м² молодого леса. Сколько м² леса сохранил класс?</p>
+      <button class="btn btn-out" style="width:fit-content;" onclick="rev('rg3')">👁 Проверить решение Группы 3</button>
+      <div id="rg3" class="rev">
+        <div class="m lg" style="color:#065f46;">1) <span class="w">12<span class="f"><i>3</i><b>5</b></span></span> : <span class="w">1<span class="f"><i>2</i><b>5</b></span></span> = <span class="f"><i>63</i><b>5</b></span> · <span class="f"><i>5</i><b>7</b></span> = 9 (пачек) &nbsp;&nbsp;|&nbsp;&nbsp; 2) 9 · <span class="f"><i>1</i><b>3</b></span> = 3 (м²)</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- СЛАЙД 8: САМОСТОЯТЕЛЬНАЯ РАБОТА (A / B / C) -->
+  <section class="slide">
+    <div class="tag">🏆 Задание 4 • Разноуровневая работа «Честный финиш» (до 3 баллов ФО)</div>
+    <h2>
+      <span>Решай честно и по порядку (A → B → C)</span>
+      <button class="btn btn-gold" onclick="setT(360);startT()">⏱ Таймер 6 мин</button>
+    </h2>
+    <div class="g3">
+      <div class="card teal">
+        <span class="pill teal">Уровень A • +1 балл</span>
+        <p style="color:#475569;font-size:15px;">Вычислите частное:</p>
+        <div class="m xl" style="justify-content:center;padding:18px 0;">
+          <span class="f"><i>5</i><b>6</b></span> : <span class="f"><i>10</i><b>9</b></span>
+        </div>
+        <button class="btn btn-out" onclick="rev('ra')">👁 Ответ A</button>
+        <div id="ra" class="rev"><div class="m lg" style="color:#065f46;"><span class="f"><i>5</i><b>6</b></span> · <span class="f"><i>9</i><b>10</b></span> = <span class="f"><i>3</i><b>4</b></span></div></div>
+      </div>
+
+      <div class="card sky">
+        <span class="pill sky">Уровень B • +1 балл</span>
+        <p style="color:#475569;font-size:15px;">Решите уравнение:</p>
+        <div class="m lg" style="justify-content:center;padding:20px 0;">
+          <span class="w">1<span class="f"><i>3</i><b>5</b></span></span> · x = <span class="w">4<span class="f"><i>4</i><b>5</b></span></span>
+        </div>
+        <button class="btn btn-out" onclick="rev('rb')">👁 Ответ B</button>
+        <div id="rb" class="rev"><div class="m lg" style="color:#065f46;">x = <span class="f"><i>24</i><b>5</b></span> : <span class="f"><i>8</i><b>5</b></span> = 3</div></div>
+      </div>
+
+      <div class="card gold">
+        <span class="pill gold">Уровень C • +1 балл</span>
+        <p style="color:#475569;font-size:15px;">Найдите значение выражения:</p>
+        <div class="m lg" style="justify-content:center;padding:18px 0;">
+          (<span class="w">3<span class="f"><i>1</i><b>2</b></span></span> − <span class="w">1<span class="f"><i>3</i><b>4</b></span></span>) : <span class="f"><i>7</i><b>8</b></span> · <span class="w">1<span class="f"><i>1</i><b>5</b></span></span>
+        </div>
+        <button class="btn btn-out" onclick="rev('rc')">👁 Ответ C</button>
+        <div id="rc" class="rev"><div class="m lg" style="color:#065f46;"><span class="f"><i>7</i><b>4</b></span> · <span class="f"><i>8</i><b>7</b></span> · <span class="f"><i>6</i><b>5</b></span> = 2 · <span class="f"><i>6</i><b>5</b></span> = <span class="w">2<span class="f"><i>2</i><b>5</b></span></span></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- СЛАЙД 9: ШКАЛА ОЦЕНИВАНИЯ ФО -->
+  <section class="slide">
+    <div class="tag">📊 Итоги экспедиции • «Адал азамат» — честная самооценка</div>
+    <h2>Подсчитай свой балл ФО в маршрутном листе</h2>
+    <table class="fo">
+      <thead><tr><th>Этап урока</th><th>Что оцениваем (Дескрипторы)</th><th style="text-align:center;">Макс. балл</th></tr></thead>
+      <tbody>
+        <tr><td><b>1. Экспресс-практика</b> (в парах)</td><td>Умножение (1 б.) + деление (1 б.) смешанного числа на дробь</td><td style="text-align:center;"><b>2</b></td></tr>
+        <tr><td><b>2. «Детектив ошибок»</b> (ИИ-тьютор)</td><td>Нашёл и объяснил 2 ошибки (1 б.) + верное вычисление (1 б.)</td><td style="text-align:center;"><b>2</b></td></tr>
+        <tr><td><b>3. Эко-проект «Таза Қазақстан»</b></td><td>Выбор действий (1 б.) + деление (1 б.) + умножение и ответ (1 б.)</td><td style="text-align:center;"><b>3</b></td></tr>
+        <tr><td><b>4. «Честный финиш»</b> (сам. работа)</td><td>Уровень A (1 б.) + Уровень B (1 б.) + Уровень C (1 б.)</td><td style="text-align:center;"><b>3</b></td></tr>
+        <tr><td>ИТОГО БАЛЛОВ ФО ЗА УРОК:</td><td>Сложите баллы за все 4 этапа честно!</td><td style="text-align:center;font-size:20px;color:#0f766e;">10</td></tr>
+      </tbody>
+    </table>
+    <div class="g3" style="margin-top:16px;flex:0;">
+      <div class="card teal" style="padding:14px;text-align:center;"><h3>🍃 8–10 баллов</h3><p style="font-size:15px;">Высокий уровень! Отличная работа!</p></div>
+      <div class="card gold" style="padding:14px;text-align:center;"><h3>💛 5–7 баллов</h3><p style="font-size:15px;">Хороший результат! Чуть больше внимания!</p></div>
+      <div class="card sky"  style="padding:14px;text-align:center;"><h3>💧 1–4 балла</h3><p style="font-size:15px;">Нужна тренировка — всё обязательно получится!</p></div>
+    </div>
+  </section>
+
+  <!-- СЛАЙД 10: ИНТЕРАКТИВНАЯ РЕФЛЕКСИЯ «ДЕРЕВО ЖАСЫЛ АЙМАҚ» -->
+  <section class="slide">
+    <div class="tag">🌳 Рефлексия • Вырастим классное дерево «Жасыл аймақ»</div>
+    <h2>
+      <span>Оцени свою работу — коснись своего символа!</span>
+      <button class="btn btn-out" onclick="resetTree()">↺ Сбросить дерево</button>
+    </h2>
+    <div class="tree-grid">
+      <div class="tree-box">
+        <svg id="treeSvg" viewBox="0 0 440 360" width="100%" height="100%">
+          <circle cx="380" cy="52" r="28" fill="#fde047" opacity="0.9"/>
+          <ellipse cx="220" cy="342" rx="210" ry="38" fill="#4ade80"/>
+          <!-- Ствол и ветви -->
+          <path d="M202 335 Q208 250 206 185 L150 135 M208 195 L220 110 M228 335 Q224 250 226 185 L286 138 M218 220 L145 190 M222 215 L292 188"
+                stroke="#78350f" stroke-width="14" stroke-linecap="round" fill="none"/>
+          <path d="M196 338 L206 190 L232 190 L242 338 Z" fill="#78350f"/>
+          <!-- Крона-основа -->
+          <circle cx="220" cy="135" r="95" fill="#10b981" opacity="0.22"/>
+          <circle cx="152" cy="168" r="62" fill="#10b981" opacity="0.18"/>
+          <circle cx="288" cy="168" r="62" fill="#10b981" opacity="0.18"/>
+          <g id="treeItems"></g>
+        </svg>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <button class="vbtn g" onclick="addLeaf('g')">
+          <span>🍃 <b>Зелёный лист (8–10 б.)</b><br><small>Всё понял, могу объяснить другу!</small></span>
+          <span id="cg" class="vcnt">0</span>
+        </button>
+        <button class="vbtn y" onclick="addLeaf('y')">
+          <span>💛 <b>Золотой лист (5–7 б.)</b><br><small>Понял алгоритм, но буду внимательнее.</small></span>
+          <span id="cy" class="vcnt">0</span>
+        </button>
+        <button class="vbtn b" onclick="addLeaf('b')">
+          <span>💧 <b>Капля воды (1–4 б.)</b><br><small>Мне нужна помощь и доп. тренировка.</small></span>
+          <span id="cb" class="vcnt">0</span>
+        </button>
+        <p style="font-size:15px;color:#475569;text-align:center;margin-top:4px;">
+          Каждый лист и каждая капля помогают нашему дереву знаний расти! 🌱
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- СЛАЙД 11: ДОМАШНЕЕ ЗАДАНИЕ И ФИНАЛ -->
+  <section class="slide">
+    <div class="tag">📘 Домашнее задание • Итог урока</div>
+    <h2>Задание домой и правило честного цифрового помощника</h2>
+    <div class="g2">
+      <div class="card teal">
+        <span class="pill teal">✏️ Обязательный уровень</span>
+        <h3>Вычислите и решите уравнение:</h3>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:12px;background:#fff;border-radius:14px;">
+          <div class="m lg">1) <span class="w">1<span class="f"><i>4</i><b>5</b></span></span> · <span class="f"><i>5</i><b>9</b></span></div>
+          <div class="m lg">2) <span class="w">4<span class="f"><i>2</i><b>3</b></span></span> : <span class="f"><i>7</i><b>9</b></span></div>
+          <div class="m lg">3) <span class="w">2<span class="f"><i>1</i><b>2</b></span></span> : <span class="w">1<span class="f"><i>1</i><b>4</b></span></span></div>
+          <div class="m lg">4) <span class="w">1<span class="f"><i>1</i><b>3</b></span></span> · x = <span class="w">3<span class="f"><i>1</i><b>3</b></span></span></div>
+        </div>
+      </div>
+      <div class="card gold">
+        <span class="pill gold">🌟 Творческий уровень (по желанию)</span>
+        <h3>Стань автором эко-задачи!</h3>
+        <p>Придумай и реши <b>1 свою задачу «Таза Қазақстан»</b> (про экономию воды, посадку деревьев или сбор макулатуры), в которой нужно выполнить деление смешанных чисел.</p>
+        <div style="background:#fff;padding:12px 14px;border-radius:12px;border-left:4px solid #d97706;font-size:15px;">
+          🤖 <b>Памятка по ИИ:</b> сначала реши сам, потом можешь попросить цифровой тьютор проверить ход решения, но <b>не списывай готовый ответ</b>!
+        </div>
+      </div>
+    </div>
+    <div style="margin-top:18px;padding:16px;border-radius:16px;background:linear-gradient(135deg,#0f766e,#0284c7);color:#fff;text-align:center;font-size:21px;font-weight:800;">
+      🌿 Спасибо за честный труд, внимание и блестящую работу на уроке! Молодцы!
+    </div>
+  </section>
+</main>
+
+<footer>
+  <button id="prevB" class="nbtn" onclick="go(-1)">← Назад</button>
+  <div id="dots" class="dots"></div>
+  <button id="nextB" class="nbtn" onclick="go(1)">Вперёд →</button>
+</footer>
+
+<script>
+  // === НАВИГАЦИЯ ===
+  const slides = [...document.querySelectorAll('.slide')];
+  const dotsWrap = document.getElementById('dots');
+  let cur = 0;
+
+  slides.forEach((_, i) => {
+    const d = document.createElement('button');
+    d.className = 'dot' + (i === 0 ? ' active' : '');
+    d.onclick = () => show(i);
+    dotsWrap.appendChild(d);
+  });
+
+  function show(i) {
+    if (i < 0 || i >= slides.length) return;
+    slides[cur].classList.remove('active');
+    dotsWrap.children[cur].classList.remove('active');
+    cur = i;
+    slides[cur].classList.add('active');
+    dotsWrap.children[cur].classList.add('active');
+    document.getElementById('sCnt').textContent = `${cur + 1} / ${slides.length}`;
+    document.getElementById('pBar').style.width = `${((cur + 1) / slides.length) * 100}%`;
+    document.getElementById('prevB').disabled = cur === 0;
+    document.getElementById('nextB').disabled = cur === slides.length - 1;
+  }
+  function go(d) { show(cur + d); }
+
+  document.addEventListener('keydown', e => {
+    if (['ArrowRight','PageDown',' '].includes(e.key)) { e.preventDefault(); go(1); }
+    if (['ArrowLeft','PageUp'].includes(e.key)) { e.preventDefault(); go(-1); }
+  });
+
+  function fs() {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+    else document.exitFullscreen?.();
+  }
+
+  // === ТАЙМЕР СО ЗВУКОМ ===
+  let baseSec = 240, leftSec = 240, tId = null;
+  function updT() {
+    const m = String(Math.floor(leftSec / 60)).padStart(2, '0');
+    const s = String(leftSec % 60).padStart(2, '0');
+    const el = document.getElementById('tDisp');
+    el.textContent = `${m}:${s}`;
+    el.className = 't-val' + (leftSec === 0 ? ' done' : leftSec <= 30 ? ' warn' : '');
+  }
+  function setT(sec) { stopT(); baseSec = leftSec = sec; updT(); }
+  function startT() {
+    if (tId) return;
+    if (leftSec === 0) leftSec = baseSec;
+    document.getElementById('tBtn').textContent = '⏸ Пауза';
+    tId = setInterval(() => {
+      if (leftSec > 0) { leftSec--; updT(); }
+      if (leftSec === 0) { stopT(); beep(); }
+    }, 1000);
+  }
+  function stopT() { clearInterval(tId); tId = null; document.getElementById('tBtn').textContent = '▶ Старт'; }
+  function togT() { tId ? stopT() : startT(); }
+  function resT() { stopT(); leftSec = baseSec; updT(); }
+  function beep() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      [523, 659, 784].forEach((freq, idx) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.frequency.value = freq; o.connect(g); g.connect(ctx.destination);
+        g.gain.setValueAtTime(0.18, ctx.currentTime + idx * 0.16);
+        g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.16 + 0.35);
+        o.start(ctx.currentTime + idx * 0.16); o.stop(ctx.currentTime + idx * 0.16 + 0.35);
+      });
+    } catch (_) {}
+  }
+
+  // === ИНТЕРАКТИВЫ ===
+  function rev(id) { document.getElementById(id).classList.toggle('show'); }
+  function flipAll() {
+    const cards = [...document.querySelectorAll('.flip')];
+    const anyOff = cards.some(c => !c.classList.contains('on'));
+    cards.forEach(c => c.classList.toggle('on', anyOff));
+  }
+  function aiHint(n) {
+    const box = document.getElementById('aiMsg');
+    box.innerHTML = n === 1
+      ? '💡 <b>Наводка 1 (Порядок действий):</b> Умножение и деление равноправны! Если нет скобок, с какого действия — левого или правого — нужно начинать по закону математики?'
+      : '💡 <b>Наводка 2 (Правило деления):</b> Посмотри внимательно на Шаг 3 у Робота: какую дробь нужно переворачивать при делении — <u>первую</u> (делимое) или <u>вторую</u> (делитель)?';
+  }
+  function openTab(idx, btn) {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.querySelectorAll('.panel')[idx].classList.add('active');
+  }
+
+  // === ЖИВОЕ ДЕРЕВО РЕФЛЕКСИИ ===
+  const cnt = { g: 0, y: 0, b: 0 };
+  function addLeaf(type) {
+    cnt[type]++;
+    document.getElementById('c' + type).textContent = cnt[type];
+    const g = document.getElementById('treeItems');
+    const ns = 'http://www.w3.org/2000/svg';
+    const el = document.createElementNS(ns, 'text');
+    let x, y;
+    if (type === 'b') {
+      x = 125 + Math.random() * 190;
+      y = 305 + Math.random() * 28;
+      el.textContent = '💧';
+    } else {
+      const ang = Math.random() * Math.PI * 2;
+      const rad = Math.sqrt(Math.random()) * 88;
+      x = 220 + Math.cos(ang) * rad * 1.15;
+      y = 148 + Math.sin(ang) * rad * 0.85;
+      el.textContent = type === 'g' ? '🍃' : '💛';
+    }
+    el.setAttribute('x', x.toFixed(1));
+    el.setAttribute('y', y.toFixed(1));
+    el.setAttribute('font-size', '22');
+    el.setAttribute('text-anchor', 'middle');
+    el.setAttribute('class', 'leaf-pop');
+    g.appendChild(el);
+  }
+  function resetTree() {
+    cnt.g = cnt.y = cnt.b = 0;
+    ['g','y','b'].forEach(k => document.getElementById('c' + k).textContent = '0');
+    document.getElementById('treeItems').innerHTML = '';
+  }
+
+  show(0); updT();
+</script>
+</body>
+</html>
