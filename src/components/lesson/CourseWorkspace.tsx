@@ -845,7 +845,7 @@ export default function CourseWorkspace({
 
                     <div className="border-t border-slate-100 my-1" />
 
-                    <Link
+                   <Link
                       href="/teacher/journal"
                       onClick={() => setTeacherMenuOpen(false)}
                       className="flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-indigo-50 text-xs font-bold text-slate-800"
@@ -875,17 +875,7 @@ export default function CourseWorkspace({
                 )}
               </div>
             )}
-{activeTopic && (
-  <Link
-    href={`/teacher/fo?topic=${activeTopic.id}`}
-    onClick={() => setTeacherMenuOpen(false)}
-    className="flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-emerald-50 text-xs font-bold text-slate-800"
-  >
-    <span>🎯</span>
-    <span>Оценивание по КСП (ФО)</span>
-  </Link>
-)}
-            {!profile && !boardMode && (
+      {!profile && !boardMode && (
               <Link
                 href="/login"
                 className="btn-tactile px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 text-white text-xs font-extrabold whitespace-nowrap"
