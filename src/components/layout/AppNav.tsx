@@ -123,7 +123,7 @@ export default function AppNav({ profile }: Props) {
                 </button>
 
                 {teacherMenuOpen && (
-                  <div className="theme-popover absolute right-0 mt-2 w-56 bg-white rounded-2xl border border-slate-200 shadow-xl p-1.5 space-y-1 z-50 animate-pop">
+  <div className="theme-popover fixed left-3 right-3 top-[68px] sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-60 bg-white rounded-2xl border border-slate-200 shadow-xl p-1.5 space-y-1 z-50 animate-pop">
                     <Link
                       href="/teacher/journal"
                       onClick={() => setTeacherMenuOpen(false)}
