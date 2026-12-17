@@ -590,36 +590,36 @@ export default function JournalClient({
 
   return (
     <div className="min-h-screen bg-[#F6F7FB]">
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
-        <div className="max-w-[1600px] mx-auto px-4 h-16 flex items-center justify-between gap-3">
-          <div>
-            <h1 className="text-base sm:text-lg font-extrabold text-slate-900">
+     <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
+        <div className="max-w-[1600px] mx-auto px-4 py-2.5 sm:py-0 sm:min-h-16 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="min-w-0">
+            <h1 className="text-sm sm:text-lg font-extrabold text-slate-900 leading-tight">
               📊 Классы и журнал успеваемости
             </h1>
-            <p className="text-xs text-slate-500">
+            <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5">
               Классов: <strong>{classrooms.length}</strong> · Учеников:{' '}
               <strong>{students.length}</strong>
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+            <Link
+              href="/teacher/fo"
+              className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold whitespace-nowrap transition"
+            >
+              🎯 ФО по КСП
+            </Link>
             <Link
               href="/teacher/submissions"
-              className="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold transition"
+              className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold whitespace-nowrap transition"
             >
               📥 Проверка ДЗ
             </Link>
             <Link
               href="/today"
-              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 transition"
+              className="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 whitespace-nowrap transition"
             >
               ← Сегодня
             </Link>
-            <Link
-  href="/teacher/fo"
-  className="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold transition"
->
-  🎯 ФО по КСП
-</Link>
           </div>
         </div>
       </header>
