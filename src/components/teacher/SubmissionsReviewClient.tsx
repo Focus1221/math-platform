@@ -95,8 +95,13 @@ export default function SubmissionsReviewClient({
   const [aiErrors, setAiErrors] = useState<Record<string, string>>({});
 
   const pendingCount = useMemo(
-    () => items.filter((i) => i.status === 'pending_review').length,
-    [items]
+    () =>
+      items.filter(
+        (i) =>
+          i.status === 'pending_review' &&
+          (classFilter === 'all' || i.classroomId === classFilter)
+      ).length,
+    [items, classFilter]
   );
 
   const visibleItems = useMemo(() => {

@@ -7,6 +7,7 @@ import MathMarkdown from './MathMarkdown';
 import { playSound } from '@/lib/audio/sound';
 import { compressImageFile } from '@/lib/media/compressImage';
 import MathInput from '@/components/ui/MathInput';
+import BufferedListField from '@/components/ui/BufferedListField';
 import { confirmDialog, showToast } from '@/lib/ui/feedbackStore';
 import type { HomeworkTask, Profile, Submission, Topic } from '@/types/db';
 
@@ -811,10 +812,14 @@ export default function HomeworkTab({
     });
   }
 
-  async function submitAnswer(taskId: string, answerText: string, photoPath?: string | null) {
+  async function submitAnswer(
+    taskId: string,
+    answerText: string,
+    photoPath?: string | null
+  ): Promise<boolean> {
     if (!profile) {
       showToast('Войди в аккаунт, чтобы решать и отправлять домашние задания.', 'warning');
-      return;
+      return false;
     }
     if (
       isSubmissionLockedForEdit(
@@ -823,7 +828,7 @@ export default function HomeworkTab({
         submissionsRef.current[taskId]
       )
     ) {
-      return;
+      return false;
     }
 
     setTaskBusy(taskId, true);
@@ -837,7 +842,7 @@ export default function HomeworkTab({
 
       if (!res.ok) {
         showToast(data.error || 'Ошибка проверки ответа', 'error');
-        return;
+        return false;
       }
 
       const sub = data.submission as Submission;
@@ -880,8 +885,11 @@ export default function HomeworkTab({
           return next;
         });
       }
+
+      return true;
     } catch {
       showToast('Сетевая ошибка при проверке ответа. Попробуй ещё раз.', 'error');
+      return false;
     } finally {
       setTaskBusy(taskId, false);
     }
@@ -922,14 +930,22 @@ export default function HomeworkTab({
         return;
       }
 
+      const saved = await submitAnswer(
+        taskId,
+        draftAnswersRef.current[taskId] || '',
+        path
+      );
+      if (!saved) {
+        await supabase.storage.from('student-submissions').remove([path]);
+        return;
+      }
+
       const { data: signed } = await supabase.storage
         .from('student-submissions')
         .createSignedUrl(path, 3600);
       if (signed?.signedUrl) {
         setPhotoUrls((prev) => ({ ...prev, [taskId]: signed.signedUrl }));
       }
-
-      await submitAnswer(taskId, draftAnswersRef.current[taskId] || '', path);
     } catch {
       showToast('Не удалось обработать или загрузить фото. Попробуй ещё раз.', 'error');
     } finally {
@@ -1737,17 +1753,10 @@ export default function HomeworkTab({
                   </div>
 
                   {draft.type === 'test' && (
-                    <input
-                      type="text"
-                      value={draft.options.join('; ')}
-                      onChange={(e) =>
-                        updateDraft(i, {
-                          options: e.target.value
-                            .split(';')
-                            .map((s) => s.trim())
-                            .filter(Boolean),
-                        })
-                      }
+                    <BufferedListField
+                      values={draft.options}
+                      separator=";"
+                      onChangeValues={(options) => updateDraft(i, { options })}
                       className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
                       placeholder="Варианты через ;"
                     />

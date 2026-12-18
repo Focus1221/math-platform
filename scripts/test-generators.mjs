@@ -71,7 +71,7 @@ const BAD_TEXT_PATTERNS = [
   { name: 'NaN', re: /\bNaN\b/ },
   { name: 'Infinity', re: /\bInfinity\b/ },
   { name: 'undefined', re: /\bundefined\b/ },
-  { name: '[object Object]', re: /[object Object]/ },
+  { name: '[object Object]', re: /\[object Object\]/ },
   { name: 'дробный мусор (1.3333)', re: /\d+\.\d{5,}/ },
   { name: 'опечатка падежа (стопкаа/подарока)', re: /(?:стопкаа|подарока)/i },
   { name: 'согласование "в 5..9 раза"', re: /в\s+\*{0,2}\$?[56789]\$?\s+раза\b/i },

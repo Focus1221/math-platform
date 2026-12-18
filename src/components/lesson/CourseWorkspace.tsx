@@ -706,7 +706,7 @@ export default function CourseWorkspace({
       {/* Чистая эргономичная шапка */}
       <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
         <div className="max-w-6xl mx-auto px-3 sm:px-5 h-16 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1 overflow-hidden">
             {!boardMode && (
               <button
                 type="button"
@@ -714,7 +714,7 @@ export default function CourseWorkspace({
                   playSound('click');
                   setDrawerOpen(true);
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 text-xs font-extrabold border border-slate-200 transition shrink-0"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 text-xs font-extrabold border border-slate-200 transition shrink-0"
                 title="Открыть список всех уроков курса"
               >
                 <span>🗺️</span>
@@ -724,32 +724,35 @@ export default function CourseWorkspace({
 
             <Link
               href="/today"
-              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 text-white flex items-center justify-center font-extrabold text-sm sm:text-base shrink-0 shadow-xs"
+              className="hidden sm:flex w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 text-white items-center justify-center font-extrabold text-base shrink-0 shadow-xs"
               title="На экран «Сегодня»"
             >
               ∑{course.grade_number}
             </Link>
 
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1 overflow-hidden">
               <h1 className="text-xs sm:text-sm font-extrabold text-slate-900 truncate">
                 {course.title}
               </h1>
-              <p className="text-[11px] text-slate-500 truncate flex items-center gap-1.5">
+              <p className="text-[11px] text-slate-500 flex items-center gap-1 sm:gap-1.5 min-w-0 overflow-hidden">
                 <Link
                   href="/today"
-                  className="text-indigo-600 font-bold hover:underline"
+                  className="text-indigo-600 font-bold hover:underline shrink-0"
                 >
                   Сегодня
                 </Link>
-                <span>·</span>
-                <Link href="/courses" className="hover:underline font-semibold">
+                <span className="shrink-0">·</span>
+                <Link
+                  href="/courses"
+                  className="hover:underline font-semibold truncate"
+                >
                   Карта тем
                 </Link>
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             <ThemePicker compact />
 
             <button
@@ -769,13 +772,24 @@ export default function CourseWorkspace({
               type="button"
               onClick={toggleBoardMode}
               title="Режим проектора с маркером"
-              className={`px-2.5 sm:px-3 py-2 rounded-xl border text-xs font-extrabold whitespace-nowrap transition ${
+              aria-label={boardMode ? 'Выйти из режима доски' : 'Режим доски'}
+              className={`inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 py-2 rounded-xl border text-xs font-extrabold whitespace-nowrap transition ${
                 boardMode
                   ? 'bg-slate-900 text-white border-slate-900'
                   : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
               }`}
             >
-              {boardMode ? '✕ Обычный вид' : '🖥️ Доска'}
+              {boardMode ? (
+                <>
+                  <span>✕</span>
+                  <span className="hidden sm:inline">Обычный вид</span>
+                </>
+              ) : (
+                <>
+                  <span>🖥️</span>
+                  <span className="hidden sm:inline">Доска</span>
+                </>
+              )}
             </button>
 
             {isTeacher && !boardMode && (
@@ -875,10 +889,10 @@ export default function CourseWorkspace({
                 )}
               </div>
             )}
-      {!profile && !boardMode && (
+            {!profile && !boardMode && (
               <Link
                 href="/login"
-                className="btn-tactile px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 text-white text-xs font-extrabold whitespace-nowrap"
+                className="btn-tactile px-2.5 sm:px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 text-white text-xs font-extrabold whitespace-nowrap"
               >
                 Войти
               </Link>
@@ -1106,8 +1120,18 @@ export default function CourseWorkspace({
               В этом курсе пока нет тем
             </h2>
             <p className="text-sm text-slate-500">
-              Открой «👨‍🏫 Учитель → Режим редактора» и добавь первую тему через «🗺️ Все темы».
+              {isTeacher
+                ? 'Открой «👨‍🏫 Учитель → Режим редактора» и добавь первую тему через «🗺️ Все темы».'
+                : 'Уроки этого курса скоро появятся. Выбери другой курс в «Карте тем».'}
             </p>
+            {!isTeacher && (
+              <Link
+                href="/courses"
+                className="inline-block btn-tactile px-5 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 text-white text-xs sm:text-sm font-extrabold"
+              >
+                Перейти к карте тем →
+              </Link>
+            )}
           </div>
         ) : (
           <div
@@ -1399,7 +1423,7 @@ export default function CourseWorkspace({
                   <button
                     type="button"
                     onClick={() => goToTopic(prevTopic)}
-                    className="card-lift text-left p-4 rounded-2xl bg-white border border-slate-200 hover:border-indigo-400 hover:shadow-xs transition group"
+                    className="card-lift min-w-0 w-full overflow-hidden text-left p-4 rounded-2xl bg-white border border-slate-200 hover:border-indigo-400 hover:shadow-xs transition group"
                   >
                     <div className="text-[11px] font-bold text-slate-400 group-hover:text-indigo-600">
                       ← Предыдущий урок
@@ -1407,7 +1431,7 @@ export default function CourseWorkspace({
                         ? ` (${prevTopic.quarter} четв.)`
                         : ''}
                     </div>
-                    <div className="text-xs sm:text-sm font-extrabold text-slate-800 mt-0.5 line-clamp-1">
+                    <div className="text-xs sm:text-sm font-extrabold text-slate-800 mt-0.5 truncate">
                       {prevTopic.order_index}. {prevTopic.title}
                     </div>
                   </button>
@@ -1419,7 +1443,7 @@ export default function CourseWorkspace({
                   <button
                     type="button"
                     onClick={() => goToTopic(nextTopic)}
-                    className="card-lift text-right p-4 rounded-2xl bg-white border border-slate-200 hover:border-indigo-400 hover:shadow-xs transition group"
+                    className="card-lift min-w-0 w-full overflow-hidden text-right p-4 rounded-2xl bg-white border border-slate-200 hover:border-indigo-400 hover:shadow-xs transition group"
                   >
                     <div className="text-[11px] font-bold text-slate-400 group-hover:text-indigo-600">
                       Следующий урок
@@ -1428,7 +1452,7 @@ export default function CourseWorkspace({
                         : ''}{' '}
                       →
                     </div>
-                    <div className="text-xs sm:text-sm font-extrabold text-slate-800 mt-0.5 line-clamp-1">
+                    <div className="text-xs sm:text-sm font-extrabold text-slate-800 mt-0.5 truncate">
                       {nextTopic.order_index}. {nextTopic.title}
                     </div>
                   </button>
@@ -1447,7 +1471,21 @@ export default function CourseWorkspace({
             playSound('click');
             setTutorOpen(true);
           }}
-          className={`fixed bottom-5 right-5 z-40 btn-tactile px-4 py-3 rounded-2xl shadow-lg flex items-center gap-2 text-xs sm:text-sm font-extrabold ${
+          title={
+            activeTopic.is_assessment
+              ? 'СОР / СОЧ: ИИ-тьютор отключён'
+              : activeTab === 'homework'
+                ? 'Подсказка от Сократа'
+                : 'Спросить Сократа'
+          }
+          aria-label={
+            activeTopic.is_assessment
+              ? 'СОР / СОЧ'
+              : activeTab === 'homework'
+                ? 'Подсказка от Сократа'
+                : 'Спросить Сократа'
+          }
+          className={`fixed bottom-5 right-4 sm:right-5 z-40 btn-tactile px-3.5 py-2.5 rounded-2xl shadow-lg flex items-center gap-2 text-xs sm:text-sm font-extrabold ${
             activeTopic.is_assessment
               ? 'bg-amber-100 text-amber-900 border-amber-300'
               : 'bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white border-indigo-900'
@@ -1456,12 +1494,8 @@ export default function CourseWorkspace({
           <span className="text-lg leading-none animate-float">
             {activeTopic.is_assessment ? '🔒' : '🦉'}
           </span>
-          <span className="hidden sm:inline">
-            {activeTopic.is_assessment
-              ? 'СОР / СОЧ'
-              : activeTab === 'homework'
-                ? 'Подсказка от Сократа'
-                : 'Спросить Сократа'}
+          <span className="hidden xl:inline">
+            {activeTopic.is_assessment ? 'СОР / СОЧ' : 'Сократ'}
           </span>
         </button>
       )}
@@ -1479,18 +1513,10 @@ export default function CourseWorkspace({
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-3xl relative animate-pop"
           >
-            <button
-              type="button"
-              onClick={() => setTutorOpen(false)}
-              aria-label="Закрыть тьютора"
-              className="absolute top-4 right-4 z-10 w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold"
-              title="Закрыть"
-            >
-              ✕
-            </button>
             <AiTutorTab
               topic={activeTopic}
               profile={profile}
+              onClose={() => setTutorOpen(false)}
               onGoToTheory={() => {
                 setActiveTab('theory');
                 setTutorOpen(false);

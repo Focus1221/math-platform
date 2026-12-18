@@ -17,6 +17,7 @@ interface Props {
   topic: Topic;
   profile: Profile | null;
   onGoToTheory: () => void;
+  onClose?: () => void;
 }
 
 const MODES: { mode: TutorMode; icon: string; label: string; sub: string }[] = [
@@ -26,7 +27,12 @@ const MODES: { mode: TutorMode; icon: string; label: string; sub: string }[] = [
   { mode: 'visual', icon: '🎨', label: 'Объясни нагляднее', sub: 'Образный пример' },
 ];
 
-export default function AiTutorTab({ topic, profile, onGoToTheory }: Props) {
+export default function AiTutorTab({
+  topic,
+  profile,
+  onGoToTheory,
+  onClose,
+}: Props) {
   const [problem, setProblem] = useState('');
   const [attempt, setAttempt] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -119,12 +125,12 @@ export default function AiTutorTab({ topic, profile, onGoToTheory }: Props) {
 
   return (
     <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
-        <div className="flex items-start gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b border-slate-100">
+        <div className="flex items-start gap-3 min-w-0">
           <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center text-xl shrink-0 shadow-xs">
             🦉
           </div>
-          <div>
+          <div className="min-w-0">
             <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
               ИИ-Тьютор «Сократ»
             </h3>
@@ -134,15 +140,28 @@ export default function AiTutorTab({ topic, profile, onGoToTheory }: Props) {
           </div>
         </div>
 
-        {topic.value_example && (
-          <button
-            type="button"
-            onClick={() => setProblem(topic.value_example)}
-            className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold transition shrink-0"
-          >
-            ✨ Вставить задачу по теме
-          </button>
-        )}
+        <div className="flex items-center justify-end gap-2 shrink-0">
+          {topic.value_example && (
+            <button
+              type="button"
+              onClick={() => setProblem(topic.value_example)}
+              className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold transition shrink-0"
+            >
+              ✨ Вставить задачу по теме
+            </button>
+          )}
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Закрыть тьютора"
+              className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold flex items-center justify-center shrink-0 transition"
+              title="Закрыть"
+            >
+              ✕
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

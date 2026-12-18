@@ -165,6 +165,10 @@ export default function TheoryTab({
     if (!title.trim()) return;
 
     const trimmedUrl = url.trim();
+    if (!file && !trimmedUrl) {
+      showToast('Прикрепите файл или укажите ссылку на материал', 'warning');
+      return;
+    }
     if (!file && trimmedUrl && !isSafeHttpUrl(trimmedUrl)) {
       showToast(
         'Укажите корректную ссылку, начинающуюся с https:// или http://',

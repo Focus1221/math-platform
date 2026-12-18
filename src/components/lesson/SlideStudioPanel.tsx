@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { playSound } from '@/lib/audio/sound';
+import BufferedListField from '@/components/ui/BufferedListField';
 import type { LessonSlide, SlideType, SlideVisual, Topic } from '@/types/db';
 
 interface Props {
@@ -342,17 +343,12 @@ export default function SlideStudioPanel({ topic, onTopicUpdated }: Props) {
                   )}
 
                   {s.type === 'example' && (
-                    <textarea
+                    <BufferedListField
+                      multiline
                       rows={3}
-                      value={(s.steps || []).join('\n')}
-                      onChange={(e) =>
-                        updateSlide(idx, {
-                          steps: e.target.value
-                            .split('\n')
-                            .map((line) => line.trim())
-                            .filter(Boolean),
-                        })
-                      }
+                      values={s.steps || []}
+                      separator={'\n'}
+                      onChangeValues={(steps) => updateSlide(idx, { steps })}
                       placeholder="Шаги решения (каждый шаг с новой строки)"
                       className="w-full p-2.5 text-xs bg-emerald-50/40 border border-emerald-200 rounded-xl"
                     />
@@ -378,74 +374,65 @@ export default function SlideStudioPanel({ topic, onTopicUpdated }: Props) {
                   )}
 
                   {s.type === 'quiz' && (
-  <div className="space-y-2">
-    <input
-      type="text"
-      value={(s.quiz_options || []).join('; ')}
-      onChange={(e) => {
-        const nextOptions = e.target.value
-          .split(';')
-          .map((v) => v.trim())
-          .filter(Boolean);
-        const maxIdx = Math.max(0, nextOptions.length - 1);
-        updateSlide(idx, {
-          quiz_options: nextOptions,
-          quiz_correct_index: Math.min(
-            Math.max(0, s.quiz_correct_index ?? 0),
-            maxIdx
-          ),
-        });
-      }}
-      placeholder="Варианты ответа через ; (например: 12; 15; 18; 24)"
-      className="w-full px-3 py-2 text-xs bg-violet-50/40 border border-violet-200 rounded-xl"
-    />
-    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-      <input
-        type="number"
-        min={1}
-        max={Math.max(1, (s.quiz_options || []).length)}
-        value={
-          Math.min(
-            Math.max(0, s.quiz_correct_index ?? 0),
-            Math.max(0, (s.quiz_options || []).length - 1)
-          ) + 1
-        }
-        onChange={(e) => {
-          const maxIdx = Math.max(0, (s.quiz_options || []).length - 1);
-          const nextIdx = Math.min(
-            maxIdx,
-            Math.max(0, (Number(e.target.value) || 1) - 1)
-          );
-          updateSlide(idx, { quiz_correct_index: nextIdx });
-        }}
-        placeholder="№ верного"
-        className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl"
-      />
-      <input
-        type="text"
-        value={s.quiz_explanation || ''}
-        onChange={(e) =>
-          updateSlide(idx, { quiz_explanation: e.target.value })
-        }
-        placeholder="Пояснение после верного ответа"
-        className="sm:col-span-2 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
-      />
-    </div>
-  </div>
-)}
+                    <div className="space-y-2">
+                      <BufferedListField
+                        values={s.quiz_options || []}
+                        separator=";"
+                        onChangeValues={(nextOptions) => {
+                          const maxIdx = Math.max(0, nextOptions.length - 1);
+                          updateSlide(idx, {
+                            quiz_options: nextOptions,
+                            quiz_correct_index: Math.min(
+                              Math.max(0, s.quiz_correct_index ?? 0),
+                              maxIdx
+                            ),
+                          });
+                        }}
+                        placeholder="Варианты ответа через ; (например: 12; 15; 18; 24)"
+                        className="w-full px-3 py-2 text-xs bg-violet-50/40 border border-violet-200 rounded-xl"
+                      />
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="number"
+                          min={1}
+                          max={Math.max(1, (s.quiz_options || []).length)}
+                          value={
+                            Math.min(
+                              Math.max(0, s.quiz_correct_index ?? 0),
+                              Math.max(0, (s.quiz_options || []).length - 1)
+                            ) + 1
+                          }
+                          onChange={(e) => {
+                            const maxIdx = Math.max(0, (s.quiz_options || []).length - 1);
+                            const nextIdx = Math.min(
+                              maxIdx,
+                              Math.max(0, (Number(e.target.value) || 1) - 1)
+                            );
+                            updateSlide(idx, { quiz_correct_index: nextIdx });
+                          }}
+                          placeholder="№ верного"
+                          className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl"
+                        />
+                        <input
+                          type="text"
+                          value={s.quiz_explanation || ''}
+                          onChange={(e) =>
+                            updateSlide(idx, { quiz_explanation: e.target.value })
+                          }
+                          placeholder="Пояснение после верного ответа"
+                          className="sm:col-span-2 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   {s.type === 'summary' && (
-                    <textarea
+                    <BufferedListField
+                      multiline
                       rows={3}
-                      value={(s.takeaways || []).join('\n')}
-                      onChange={(e) =>
-                        updateSlide(idx, {
-                          takeaways: e.target.value
-                            .split('\n')
-                            .map((line) => line.trim())
-                            .filter(Boolean),
-                        })
-                      }
+                      values={s.takeaways || []}
+                      separator={'\n'}
+                      onChangeValues={(takeaways) => updateSlide(idx, { takeaways })}
                       placeholder="Главные выводы шпаргалки (по одному на строку)"
                       className="w-full p-2.5 text-xs bg-indigo-50/40 border border-indigo-200 rounded-xl"
                     />
@@ -818,46 +805,37 @@ function VisualMiniEditor({
             placeholder="Правый круг (название)"
             className="px-2.5 py-1.5 text-xs font-bold bg-white border border-emerald-200 rounded-lg"
           />
-          <input
-            type="text"
-            value={(visual.leftItems || []).join(', ')}
-            onChange={(e) =>
+          <BufferedListField
+            values={visual.leftItems || []}
+            separator=","
+            onChangeValues={(leftItems) =>
               onChange({
                 ...visual,
-                leftItems: e.target.value
-                  .split(',')
-                  .map((x) => x.trim())
-                  .filter(Boolean),
+                leftItems,
               })
             }
             placeholder="Только слева (через запятую)"
             className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg"
           />
-          <input
-            type="text"
-            value={(visual.rightItems || []).join(', ')}
-            onChange={(e) =>
+          <BufferedListField
+            values={visual.rightItems || []}
+            separator=","
+            onChangeValues={(rightItems) =>
               onChange({
                 ...visual,
-                rightItems: e.target.value
-                  .split(',')
-                  .map((x) => x.trim())
-                  .filter(Boolean),
+                rightItems,
               })
             }
             placeholder="Только справа (через запятую)"
             className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg"
           />
-          <input
-            type="text"
-            value={(visual.bothItems || []).join(', ')}
-            onChange={(e) =>
+          <BufferedListField
+            values={visual.bothItems || []}
+            separator=","
+            onChangeValues={(bothItems) =>
               onChange({
                 ...visual,
-                bothItems: e.target.value
-                  .split(',')
-                  .map((x) => x.trim())
-                  .filter(Boolean),
+                bothItems,
               })
             }
             placeholder="Общее в центре (через запятую)"

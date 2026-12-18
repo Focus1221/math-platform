@@ -37,7 +37,7 @@ interface Props {
 }
 
 const MAX_ARENA_PLAYERS = 60;
-const PLAYER_HIT_COOLDOWN_MS = 900;
+const PLAYER_HIT_COOLDOWN_MS = 550;
 const PLAYER_MISS_COOLDOWN_MS = 1200;
 
 const HP_PRESETS = [

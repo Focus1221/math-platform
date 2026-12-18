@@ -155,17 +155,17 @@ export default function SimulatorsLabClient({
                   playSound('click');
                   setActiveSim(s.id);
                 }}
-                className={`text-left p-3.5 rounded-2xl border-2 transition flex items-start gap-2.5 ${
+                className={`text-left p-2.5 sm:p-3.5 rounded-2xl border-2 transition flex items-start gap-2 sm:gap-2.5 ${
                   active
                     ? 'bg-indigo-600 text-white border-indigo-700 shadow-sm'
                     : 'bg-white text-slate-800 border-slate-200 hover:border-indigo-300'
                 }`}
               >
-                <span className="text-xl leading-none mt-0.5">{s.icon}</span>
+                <span className="text-lg sm:text-xl leading-none mt-0.5 shrink-0">{s.icon}</span>
                 <div className="min-w-0">
-                  <div className="text-xs font-extrabold truncate">{s.name}</div>
+                  <div className="text-xs font-extrabold leading-tight sm:truncate">{s.name}</div>
                   <div
-                    className={`text-[10px] mt-0.5 truncate ${
+                    className={`text-[10px] mt-0.5 leading-snug sm:truncate ${
                       active ? 'text-indigo-100' : 'text-slate-400'
                     }`}
                   >

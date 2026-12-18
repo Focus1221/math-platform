@@ -358,8 +358,8 @@ export default function LoginPage() {
                 type="text"
                 value={classCode}
                 onChange={(e) => setClassCode(e.target.value.toUpperCase())}
-                placeholder="Код класса (необязательно, напр. 5A-2026)"
-                className="w-full px-3.5 py-2.5 text-sm uppercase bg-slate-50 border border-slate-200 rounded-xl"
+                placeholder="Код класса (если есть, напр. 5A-2026)"
+                className="w-full px-3.5 py-2.5 text-sm uppercase placeholder:normal-case bg-slate-50 border border-slate-200 rounded-xl"
               />
             )}
 

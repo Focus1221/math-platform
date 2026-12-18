@@ -34,12 +34,12 @@ function resolveEmbed(rawUrl: string): {
   const lower = url.toLowerCase();
 
   // Картинки
-  if (/\.(png|jpe?g|webp|gif|svg)(\?|$)/i.test(lower)) {
+  if (/\.(png|jpe?g|webp|gif|svg)([?#]|$)/i.test(lower)) {
     return { mode: 'image', embedUrl: url };
   }
 
   // PDF — открываем через <object>, т.к. <iframe sandbox> блокирует встроенный PDF-просмотрщик в Chrome/Edge
-  if (/\.pdf(\?|$)/i.test(lower)) {
+  if (/\.pdf([?#]|$)/i.test(lower)) {
     return {
       mode: 'pdf',
       embedUrl: url,
@@ -48,7 +48,7 @@ function resolveEmbed(rawUrl: string): {
   }
 
   // Файлы PowerPoint, Word, Excel (из Supabase Storage или по прямой ссылке)
-  if (/\.(pptx?|docx?|xlsx?)(\?|$)/i.test(lower)) {
+  if (/\.(pptx?|docx?|xlsx?)([?#]|$)/i.test(lower)) {
     return {
       mode: 'iframe',
       embedUrl: `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(url)}`,

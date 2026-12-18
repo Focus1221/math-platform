@@ -1435,9 +1435,9 @@ function genSetsVennWord(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
         kind: 'venn',
         leftLabel: `Футбол (${totalF})`,
         rightLabel: `Шахматы (${totalS})`,
-        leftItems: [`только: ${onlyF}`],
+        leftItems: ['?'],
         bothItems: [`оба: ${both}`],
-        rightItems: [`только: ${onlyS}`],
+        rightItems: ['?'],
       },
       skillLabel: 'Задача по диаграмме Венна',
     };
