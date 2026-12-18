@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import MathMarkdown from './MathMarkdown';
+import { compressImageFile } from '@/lib/media/compressImage';
 import type { Profile, Topic } from '@/types/db';
 
 type TutorMode = 'socratic' | 'error' | 'analog' | 'visual';
@@ -27,6 +28,30 @@ const MODES: { mode: TutorMode; icon: string; label: string; sub: string }[] = [
   { mode: 'visual', icon: '🎨', label: 'Объясни нагляднее', sub: 'Образный пример' },
 ];
 
+const QUICK_MATH_SYMBOLS: { label: string; insert: string }[] = [
+  { label: 'a/b', insert: '/' },
+  { label: '·', insert: ' · ' },
+  { label: '÷', insert: ' : ' },
+  { label: '²', insert: '²' },
+  { label: '³', insert: '³' },
+  { label: '=', insert: ' = ' },
+  { label: '≠', insert: ' ≠ ' },
+  { label: '≤', insert: ' ≤ ' },
+  { label: '≥', insert: ' ≥ ' },
+  { label: '°', insert: '°' },
+  { label: '%', insert: '%' },
+  { label: '( )', insert: '()' },
+];
+
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Не удалось прочитать файл'));
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function AiTutorTab({
   topic,
   profile,
@@ -35,16 +60,17 @@ export default function AiTutorTab({
 }: Props) {
   const [problem, setProblem] = useState('');
   const [attempt, setAttempt] = useState('');
+  const [activeField, setActiveField] = useState<'problem' | 'attempt'>('attempt');
+  const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
+  const [photoName, setPhotoName] = useState('');
+  const [photoLoading, setPhotoLoading] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [errorText, setErrorText] = useState('');
 
-  useEffect(() => {
-    setProblem('');
-    setAttempt('');
-    setMessages([]);
-    setErrorText('');
-  }, [topic.id]);
+  const problemRef = useRef<HTMLTextAreaElement | null>(null);
+  const attemptRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Блокировка на СОР и СОЧ
   if (topic.is_assessment) {
@@ -75,7 +101,59 @@ export default function AiTutorTab({
     );
   }
 
-  const ready = problem.trim().length >= 3 && attempt.trim().length >= 3 && !loading;
+  const ready =
+    !loading &&
+    !photoLoading &&
+    ((problem.trim().length >= 3 && attempt.trim().length >= 3) ||
+      Boolean(photoDataUrl));
+
+  function insertSymbol(snippet: string) {
+    const isProblem = activeField === 'problem';
+    const el = isProblem ? problemRef.current : attemptRef.current;
+    const current = isProblem ? problem : attempt;
+    const setter = isProblem ? setProblem : setAttempt;
+
+    if (!el) {
+      setter(current + snippet);
+      return;
+    }
+
+    const start = el.selectionStart ?? current.length;
+    const end = el.selectionEnd ?? current.length;
+    const next = current.slice(0, start) + snippet + current.slice(end);
+    setter(next);
+
+    const cursorOffset = snippet === '()' ? 1 : snippet.length;
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(start + cursorOffset, start + cursorOffset);
+    });
+  }
+
+  async function handlePhotoSelected(file: File | null) {
+    if (!file) return;
+    setPhotoLoading(true);
+    setErrorText('');
+    try {
+      const prepared = await compressImageFile(file);
+      if (prepared.size > 3.2 * 1024 * 1024) {
+        setErrorText('Фото всё ещё слишком большое (макс. 3 МБ).');
+        return;
+      }
+      const dataUrl = await fileToDataUrl(prepared);
+      if (!/^data:image\/(jpeg|png|webp);base64,/.test(dataUrl)) {
+        setErrorText('Поддерживаются только фото JPG, PNG или WebP.');
+        return;
+      }
+      setPhotoDataUrl(dataUrl);
+      setPhotoName(file.name);
+    } catch {
+      setErrorText('Не удалось обработать фото. Попробуй другое изображение.');
+    } finally {
+      setPhotoLoading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  }
 
   async function askTutor(mode: TutorMode) {
     if (!profile) {
@@ -94,6 +172,7 @@ export default function AiTutorTab({
           problem,
           attempt,
           mode,
+          imageDataUrl: photoDataUrl || undefined,
         }),
       });
       const data = await res.json();
@@ -135,7 +214,7 @@ export default function AiTutorTab({
               ИИ-Тьютор «Сократ»
             </h3>
             <p className="text-xs text-slate-500">
-              Сначала твоя самостоятельная попытка → затем помощь без готового ответа.
+              Сначала твоя попытка (текстом или фото тетради) → затем помощь без готового ответа.
             </p>
           </div>
         </div>
@@ -164,6 +243,80 @@ export default function AiTutorTab({
         </div>
       </div>
 
+      {/* Быстрая вставка математических символов + фото тетради */}
+      <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="text-[10px] font-extrabold uppercase text-slate-400 mr-1">
+            Символы:
+          </span>
+          {QUICK_MATH_SYMBOLS.map((sym) => (
+            <button
+              key={sym.label}
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => insertSymbol(sym.insert)}
+              className="px-2 py-1 rounded-lg bg-white hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 text-xs font-extrabold text-slate-700 transition"
+            >
+              {sym.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={(e) => void handlePhotoSelected(e.target.files?.[0] || null)}
+          />
+          <button
+            type="button"
+            disabled={photoLoading}
+            onClick={() => fileInputRef.current?.click()}
+            className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-extrabold transition disabled:opacity-50"
+          >
+            {photoLoading
+              ? '⏳ Сжимаем фото...'
+              : photoDataUrl
+                ? '📷 Заменить фото'
+                : '📷 Фото тетради'}
+          </button>
+        </div>
+      </div>
+
+      {photoDataUrl && (
+        <div className="p-3 rounded-2xl bg-emerald-50/60 border border-emerald-200 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={photoDataUrl}
+              alt="Фото тетради"
+              className="w-14 h-14 object-cover rounded-xl border border-emerald-300 shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold text-emerald-900 truncate">
+                📎 Прикреплено: {photoName || 'Фото тетради'}
+              </div>
+              <div className="text-[11px] text-emerald-700">
+                Сократ прочитает условие и твой ход решения прямо с фото.
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setPhotoDataUrl(null);
+              setPhotoName('');
+            }}
+            className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-600 border border-emerald-200 text-xs font-bold shrink-0"
+          >
+            Убрать
+          </button>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="space-y-1.5">
           <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
@@ -173,10 +326,12 @@ export default function AiTutorTab({
             Условие задачи
           </label>
           <textarea
+            ref={problemRef}
             rows={4}
             value={problem}
+            onFocus={() => setActiveField('problem')}
             onChange={(e) => setProblem(e.target.value)}
-            placeholder="Запиши условие задачи из учебника или тетради..."
+            placeholder="Запиши условие задачи из учебника или прикрепи фото выше..."
             className="w-full p-3.5 text-sm bg-slate-50 border border-slate-200 rounded-2xl focus:outline-none focus:border-indigo-500"
           />
         </div>
@@ -186,13 +341,16 @@ export default function AiTutorTab({
             <span className="w-5 h-5 rounded-full bg-emerald-600 text-white inline-flex items-center justify-center text-[10px]">
               2
             </span>
-            Моя самостоятельная попытка <span className="text-rose-500">*</span>
+            Моя самостоятельная попытка{' '}
+            {!photoDataUrl && <span className="text-rose-500">*</span>}
           </label>
           <textarea
+            ref={attemptRef}
             rows={4}
             value={attempt}
+            onFocus={() => setActiveField('attempt')}
             onChange={(e) => setAttempt(e.target.value)}
-            placeholder="Напиши, как ты пробовал(а) решить задачу — даже если не уверен(а) в ответе!"
+            placeholder="Напиши, как ты пробовал(а) решить задачу (или сфотографируй черновик)!"
             className="w-full p-3.5 text-sm bg-slate-50 border border-slate-200 rounded-2xl focus:outline-none focus:border-emerald-500"
           />
         </div>
@@ -205,7 +363,7 @@ export default function AiTutorTab({
           </span>
           {!ready && !loading ? (
             <span className="text-xs font-semibold text-amber-600">
-              🔒 Заполни условие и свою попытку решения, чтобы открыть кнопки
+              🔒 Заполни условие и свою попытку (или прикрепи фото тетради)
             </span>
           ) : (
             <span className="text-xs font-semibold text-emerald-600">

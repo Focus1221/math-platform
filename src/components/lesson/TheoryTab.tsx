@@ -359,6 +359,7 @@ export default function TheoryTab({
             ) : (
               <div className="space-y-4">
                 <LessonSlidesPlayer
+                  key={`${topic.id}:${topic.slides?.length || 0}`}
                   topic={topic}
                   boardMode={boardMode}
                   isTeacherView={canEdit}
@@ -367,6 +368,7 @@ export default function TheoryTab({
                 />
                 {canEdit && (
                   <SlideStudioPanel
+                    key={topic.id}
                     topic={topic}
                     onTopicUpdated={onTopicUpdated}
                   />

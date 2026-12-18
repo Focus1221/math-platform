@@ -127,13 +127,6 @@ export default function LessonSlidesPlayer({
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
   const [completedDeck, setCompletedDeck] = useState(false);
 
-  useEffect(() => {
-    setIndex(0);
-    setRevealedSteps({});
-    setQuizAnswers({});
-    setCompletedDeck(false);
-  }, [topic.id, slides.length]);
-
   const safeIndex = Math.min(index, Math.max(0, slides.length - 1));
   const slide = slides[safeIndex];
   const meta = SLIDE_META[slide?.type || 'concept'] || SLIDE_META.concept;

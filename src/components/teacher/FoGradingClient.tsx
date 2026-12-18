@@ -194,15 +194,16 @@ export default function FoGradingClient({
     [flushDirty]
   );
 
-useEffect(() => {
+  useEffect(() => {
+    const dirtyIds = dirtyIdsRef.current;
     const onHide = () => {
-      if (dirtyIdsRef.current.size > 0) void flushDirty(true);
+      if (dirtyIds.size > 0) void flushDirty(true);
     };
     window.addEventListener('pagehide', onHide);
     return () => {
       window.removeEventListener('pagehide', onHide);
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-      if (dirtyIdsRef.current.size > 0) void flushDirty(true);
+      if (dirtyIds.size > 0) void flushDirty(true);
     };
   }, [flushDirty]);
 

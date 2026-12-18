@@ -588,6 +588,33 @@ export default function JournalClient({
     URL.revokeObjectURL(url);
   }
 
+  function copyScoresForKundelik() {
+    if (visibleStudents.length === 0) {
+      showToast('Нет учеников в текущей выборке', 'warning');
+      return;
+    }
+
+    const lines = visibleStudents.map((st) => {
+      if (focusedStats) {
+        const key = `${st.id}:${focusedStats.topic.id}`;
+        if (!gradedSet.has(key)) return '';
+        return String(scoreMap.get(key) || 0);
+      }
+
+      let total = 0;
+      for (const t of visibleTopics) {
+        total += scoreMap.get(`${st.id}:${t.id}`) || 0;
+      }
+      return String(total);
+    });
+
+    const label = focusedStats
+      ? `Столбец баллов по теме №${focusedStats.topic.order_index} (${visibleStudents.length} уч.)`
+      : `Итоговые баллы за ${activeQuarter} четв. (${visibleStudents.length} уч.)`;
+
+    copyWithToast(lines.join('\n'), label);
+  }
+
   return (
     <div className="min-h-screen bg-[#F6F7FB]">
      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
@@ -613,6 +640,12 @@ export default function JournalClient({
               className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold whitespace-nowrap transition"
             >
               📥 Проверка ДЗ
+            </Link>
+            <Link
+              href="/teacher/worksheets"
+              className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-violet-50 hover:bg-violet-100 text-violet-800 border border-violet-200 text-xs font-bold whitespace-nowrap transition"
+            >
+              🖨️ Карточки
             </Link>
             <Link
               href="/today"
@@ -649,13 +682,26 @@ export default function JournalClient({
           </div>
 
           {tab === 'matrix' && (
-            <button
-              type="button"
-              onClick={exportCsv}
-              className="btn-tactile px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 border-emerald-800 text-white text-xs font-bold shadow-xs transition"
-            >
-              ⬇ Скачать таблицу (Excel / CSV)
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={copyScoresForKundelik}
+                title="Скопировать столбец баллов в алфавитном порядке учеников для вставки в Kundelik / BilimClass"
+                className="px-3.5 py-2 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 text-indigo-700 text-xs font-extrabold shadow-2xs transition"
+              >
+                📋{' '}
+                {focusedStats
+                  ? `Баллы темы №${focusedStats.topic.order_index} (Kundelik)`
+                  : 'Итоги в буфер (Kundelik)'}
+              </button>
+              <button
+                type="button"
+                onClick={exportCsv}
+                className="btn-tactile px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 border-emerald-800 text-white text-xs font-bold shadow-xs transition"
+              >
+                ⬇ Скачать таблицу (Excel / CSV)
+              </button>
+            </div>
           )}
         </div>
 
@@ -802,15 +848,28 @@ export default function JournalClient({
                       Нажми на тему, чтобы подсветить столбец в журнале и увидеть список учеников ниже 60%.
                     </p>
                   </div>
-                  {focusedTopicId && (
-                    <button
-                      type="button"
-                      onClick={() => setFocusedTopicId(null)}
-                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-600"
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      href={`/teacher/worksheets?orders=${gapTopics
+                        .slice(0, 6)
+                        .map((g) => g.topic.order_index)
+                        .join(',')}&title=${encodeURIComponent(
+                        `Повторение пробелов (${activeQuarter} четв.)`
+                      )}`}
+                      className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold transition whitespace-nowrap"
                     >
-                      Снять выделение
-                    </button>
-                  )}
+                      🖨️ Карточки по пробелам
+                    </Link>
+                    {focusedTopicId && (
+                      <button
+                        type="button"
+                        onClick={() => setFocusedTopicId(null)}
+                        className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-600"
+                      >
+                        Снять выделение
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap gap-2">

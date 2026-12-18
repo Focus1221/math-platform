@@ -885,6 +885,18 @@ export default function CourseWorkspace({
                       <span>📥</span>
                       <span>Проверка ДЗ по классам</span>
                     </Link>
+                    <Link
+                      href={
+                        activeTopic
+                          ? `/teacher/worksheets?orders=${activeTopic.order_index}&title=${encodeURIComponent(`Карточка · ${activeTopic.title}`)}`
+                          : '/teacher/worksheets'
+                      }
+                      onClick={() => setTeacherMenuOpen(false)}
+                      className="flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-violet-50 text-xs font-bold text-slate-800"
+                    >
+                      <span>🖨️</span>
+                      <span>Карточки по этой теме</span>
+                    </Link>
                   </div>
                 )}
               </div>
@@ -1514,6 +1526,7 @@ export default function CourseWorkspace({
             className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-3xl relative animate-pop"
           >
             <AiTutorTab
+              key={activeTopic.id}
               topic={activeTopic}
               profile={profile}
               onClose={() => setTutorOpen(false)}
