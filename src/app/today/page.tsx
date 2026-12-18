@@ -5,6 +5,7 @@ import { getLocalDateISO } from '@/lib/format/cleanTopic';
 import TodayClient, {
   type RecentGradedCard,
   type TodayScheduleCard,
+  type WeakTopicCard,
 } from '@/components/today/TodayClient';
 import type { Course, Profile } from '@/types/db';
 
@@ -234,34 +235,51 @@ async function TodayContent() {
 
   // Недавно проверенные учителем работы (для ученика)
   const recentGraded: RecentGradedCard[] = [];
-  if (user && !isTeacher) {
-    const { data: gradedRows } = await supabase
-      .from('submissions')
-      .select('id, task_id, score, teacher_comment')
-      .eq('student_id', user.id)
-      .eq('status', 'graded')
-      .order('updated_at', { ascending: false })
-      .limit(4);
+  const weakTopics: WeakTopicCard[] = [];
 
-    if (gradedRows && gradedRows.length > 0) {
-      const gradedTaskIds = gradedRows.map((g) => g.task_id);
+  if (user && !isTeacher) {
+    const [{ data: gradedRows }, { data: recentSubs }] = await Promise.all([
+      supabase
+        .from('submissions')
+        .select('id, task_id, score, teacher_comment')
+        .eq('student_id', user.id)
+        .eq('status', 'graded')
+        .order('updated_at', { ascending: false })
+        .limit(4),
+      supabase
+        .from('submissions')
+        .select('task_id, score, is_correct, status')
+        .eq('student_id', user.id)
+        .in('status', ['checked', 'graded'])
+        .order('updated_at', { ascending: false })
+        .limit(40),
+    ]);
+
+    const allSubTaskIds = Array.from(
+      new Set([
+        ...(gradedRows || []).map((g) => g.task_id),
+        ...(recentSubs || []).map((s) => s.task_id),
+      ])
+    );
+
+    if (allSubTaskIds.length > 0) {
       const { data: gTasks } = await supabase
         .from('homework_tasks')
         .select('id, topic_id, points')
-        .in('id', gradedTaskIds);
+        .in('id', allSubTaskIds);
 
       const gTopicIds = Array.from(new Set((gTasks || []).map((t) => t.topic_id)));
       const { data: gTopics } = gTopicIds.length
         ? await supabase
             .from('topics')
-            .select('id, title, course_id')
+            .select('id, order_index, title, section, course_id, is_assessment')
             .in('id', gTopicIds)
         : { data: [] };
 
       const gTaskMap = new Map((gTasks || []).map((t) => [t.id, t]));
       const gTopicMap = new Map((gTopics || []).map((t) => [t.id, t]));
 
-      for (const g of gradedRows) {
+      for (const g of gradedRows || []) {
         const task = gTaskMap.get(g.task_id);
         const topic = task ? gTopicMap.get(task.topic_id) : null;
         const course = topic ? courseMap.get(topic.course_id) : null;
@@ -276,6 +294,41 @@ async function TodayContent() {
           teacherComment: g.teacher_comment || '',
         });
       }
+
+      // Собираем темы с ошибками для блока «Работа над ошибками»
+      const mistakeCountByTopic = new Map<string, number>();
+      for (const s of recentSubs || []) {
+        const task = gTaskMap.get(s.task_id);
+        if (!task) continue;
+        const maxPts = Number(task.points || 1);
+        const isMistake =
+          s.is_correct === false ||
+          (s.status === 'graded' && Number(s.score || 0) < maxPts);
+        if (!isMistake) continue;
+        mistakeCountByTopic.set(
+          task.topic_id,
+          (mistakeCountByTopic.get(task.topic_id) || 0) + 1
+        );
+      }
+
+      const sortedWeak = Array.from(mistakeCountByTopic.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3);
+
+      for (const [tId, count] of sortedWeak) {
+        const topic = gTopicMap.get(tId);
+        const course = topic ? courseMap.get(topic.course_id) : null;
+        if (!topic || !course) continue;
+        weakTopics.push({
+          topicId: topic.id,
+          topicOrder: Number(topic.order_index || 1),
+          topicTitle: topic.title,
+          topicSection: topic.section || '',
+          courseSlug: course.slug,
+          mistakeCount: count,
+          isAssessment: Boolean(topic.is_assessment),
+        });
+      }
     }
   }
 
@@ -286,6 +339,7 @@ async function TodayContent() {
       teacherClassrooms={teacherClassrooms}
       schedules={schedules}
       recentGraded={recentGraded}
+      weakTopics={weakTopics}
       courses={courses}
       stats={{ completedTopics, simSolved, bestStreak }}
       todayIso={todayIso}

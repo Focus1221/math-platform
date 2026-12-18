@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { playSound } from '@/lib/audio/sound';
 import BufferedListField from '@/components/ui/BufferedListField';
@@ -81,11 +81,6 @@ export default function SlideStudioPanel({ topic, onTopicUpdated }: Props) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [openEditor, setOpenEditor] = useState(false);
-
-  useEffect(() => {
-    setSlides(Array.isArray(topic.slides) ? topic.slides : []);
-    setError('');
-  }, [topic.id, topic.slides]);
 
   async function saveSlidesToDb(nextSlides: LessonSlide[]) {
     setSaving(true);

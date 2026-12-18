@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
@@ -12,14 +12,31 @@ import {
 
 type AuthView = 'pin' | 'email_login' | 'register';
 
+function subscribeNoop(): () => void {
+  return () => {};
+}
+
+function readQrLoginFromUrl(): string {
+  if (typeof window === 'undefined') return '';
+  const u = new URLSearchParams(window.location.search).get('u');
+  return u ? normalizeStudentLogin(u) : '';
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
 
   const [view, setView] = useState<AuthView>('pin');
 
-  // Вход ученика по логину + PIN
-  const [studentLogin, setStudentLogin] = useState('');
+  // Автоподстановка логина при переходе по QR-коду (/login?u=ulan5a)
+  const qrLogin = useSyncExternalStore(
+    subscribeNoop,
+    readQrLoginFromUrl,
+    () => ''
+  );
+  const [studentLoginDraft, setStudentLoginDraft] = useState<string | null>(null);
+  const studentLogin = studentLoginDraft ?? qrLogin;
+  const setStudentLogin = (val: string) => setStudentLoginDraft(val);
   const [pinCode, setPinCode] = useState('');
 
   // Обычный вход / регистрация по Email
@@ -33,16 +50,6 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-
-  // Автоподстановка логина при переходе по QR-коду (/login?u=ulan5a)
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const u = params.get('u');
-    if (u) {
-      setStudentLogin(normalizeStudentLogin(u));
-      setView('pin');
-    }
-  }, []);
 
   async function handlePinLogin(e: React.FormEvent) {
     e.preventDefault();
