@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireTeacher } from '@/lib/auth/teacherAccess';
 import { callGemini, extractJsonValues } from '@/lib/ai/gemini';
 import { checkRateLimit } from '@/lib/security/rateLimit';
+import { isHomeworkAnswerMatch } from '@/lib/homework/checkAnswer';
 
 export const maxDuration = 60;
 
@@ -94,15 +95,34 @@ function sanitizeTasks(raw: unknown): DraftGenTask[] {
         ? obj.options.map((o) => String(o).trim()).filter(Boolean).slice(0, 4)
         : [];
 
+    let finalType: DraftGenTask['type'] =
+      type === 'test' && options.length < 2 ? 'input' : type;
+
     let correct_answer =
-      type === 'open' ? '' : String(obj.correct_answer ?? '').trim();
+      finalType === 'open' ? '' : String(obj.correct_answer ?? '').trim();
 
     if (
-      type === 'test' &&
+      finalType === 'test' &&
       options.length >= 2 &&
       !options.includes(correct_answer)
     ) {
-      correct_answer = options[0];
+      const stripDollar = (s: string) => s.replace(/^\$+|\$+$/g, '').trim();
+      const matched = options.find(
+        (opt) =>
+          isHomeworkAnswerMatch(opt, correct_answer, true) ||
+          isHomeworkAnswerMatch(
+            stripDollar(opt),
+            stripDollar(correct_answer),
+            true
+          )
+      );
+      if (matched) {
+        correct_answer = matched;
+      } else if (correct_answer) {
+        finalType = 'input';
+      } else {
+        correct_answer = options[0];
+      }
     }
 
     const rawPoints = Number(obj.points);
@@ -116,11 +136,11 @@ function sanitizeTasks(raw: unknown): DraftGenTask[] {
             : 2;
 
     tasks.push({
-      type: type === 'test' && options.length < 2 ? 'input' : type,
+      type: finalType,
       difficulty,
       points,
       question_md,
-      options: type === 'test' && options.length >= 2 ? options : [],
+      options: finalType === 'test' ? options : [],
       correct_answer,
       solution_hint: String(obj.solution_hint || '').trim(),
     });

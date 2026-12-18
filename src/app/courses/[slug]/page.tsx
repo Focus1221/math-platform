@@ -97,6 +97,7 @@ async function CourseDetailContent({
 
   return (
     <CourseWorkspace
+      key={course.id}
       course={course as Course}
       initialTopics={topicList}
       initialCompletedIds={completedIds}

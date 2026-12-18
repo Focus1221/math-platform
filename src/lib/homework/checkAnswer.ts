@@ -34,8 +34,9 @@ export function isHomeworkAnswerMatch(
   correctAnswer: string,
   allowNumericEquiv = false
 ): boolean {
-  const normUser = normalizeTaskAnswer(userInput);
-  const normKey = normalizeTaskAnswer(correctAnswer);
+  const stripUnits = allowNumericEquiv;
+  const normUser = normalizeTaskAnswer(userInput, stripUnits);
+  const normKey = normalizeTaskAnswer(correctAnswer, stripUnits);
   if (!normUser) return false;
   if (normUser === normKey) return true;
 
@@ -45,7 +46,7 @@ export function isHomeworkAnswerMatch(
       .trim()
       .replace(/^[a-zа-яёA-ZА-ЯЁ]{1,6}\s*=\s*/, '');
     if (withoutVar !== userInput.trim()) {
-      const normWithoutVar = normalizeTaskAnswer(withoutVar);
+      const normWithoutVar = normalizeTaskAnswer(withoutVar, stripUnits);
       if (normWithoutVar === normKey) return true;
       if (normWithoutVar) effectiveUser = normWithoutVar;
     }

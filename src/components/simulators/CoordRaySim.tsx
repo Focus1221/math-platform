@@ -149,8 +149,8 @@ export default function CoordRaySim({ onResult }: Props) {
         )}
       </div>
 
-      <div className="bg-white rounded-2xl p-3 sm:p-5 border border-slate-200 overflow-x-auto">
-        <svg viewBox="0 0 720 120" className="w-full min-w-[520px] h-auto select-none">
+      <div className="bg-white rounded-2xl p-2.5 sm:p-5 border border-slate-200 overflow-x-auto">
+        <svg viewBox="0 0 720 120" className="w-full min-w-[300px] sm:min-w-[520px] h-auto select-none">
           {mode === 'inequality' && (
             <rect
               x={40 + ineq.a * 52}

@@ -467,14 +467,18 @@ export default function CourseListClient({
               В курсе «{selectedCourse.title}» пока нет уроков
             </h2>
             <p className="text-xs sm:text-sm text-slate-500">
-              Открой страницу курса в режиме редактора, чтобы наполнить его темами.
+              {isTeacher
+                ? 'Открой страницу курса в режиме редактора, чтобы наполнить его темами.'
+                : 'Уроки этого курса скоро появятся — учитель ещё готовит материалы.'}
             </p>
-            <Link
-              href={`/courses/${selectedCourse.slug}`}
-              className="inline-block btn-tactile px-5 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 text-white text-xs sm:text-sm font-extrabold"
-            >
-              Перейти в редактор курса →
-            </Link>
+            {isTeacher && (
+              <Link
+                href={`/courses/${selectedCourse.slug}`}
+                className="inline-block btn-tactile px-5 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 text-white text-xs sm:text-sm font-extrabold"
+              >
+                Перейти в редактор курса →
+              </Link>
+            )}
           </div>
         ) : chapters.length === 0 ? (
           <div className="bg-white rounded-3xl border border-slate-200 p-10 text-center space-y-2">

@@ -158,21 +158,76 @@ export default function SlideVisualBox({
     const jToX = jump ? toX(jump.to) : 0;
     const jMidX = (jFromX + jToX) / 2;
 
+    const rawPoints = visual.points || [];
+    const hasLongLabels = rawPoints.some((pt) => pt.label.length > 6);
+    const labelFontSize = hasLongLabels ? 11 : 12;
+
+    const placedPoints = rawPoints
+      .map((pt, idx) => {
+        const x = toX(pt.value);
+        const estWidth = Math.max(
+          24,
+          pt.label.length * (labelFontSize * 0.62) + 10
+        );
+        const halfW = estWidth / 2;
+        const labelX = clamp(x, 12 + halfW, 508 - halfW);
+        return { pt, idx, x, labelX, halfW, lane: 0 };
+      })
+      .sort((a, b) => a.x - b.x);
+
+    const laneRightEdges: number[] = [];
+    for (const item of placedPoints) {
+      const leftEdge = item.labelX - item.halfW;
+      const rightEdge = item.labelX + item.halfW;
+      let assigned = -1;
+      for (let lane = 0; lane < laneRightEdges.length; lane++) {
+        if (leftEdge >= laneRightEdges[lane] + 6) {
+          assigned = lane;
+          break;
+        }
+      }
+      if (assigned === -1) {
+        assigned = laneRightEdges.length;
+        laneRightEdges.push(rightEdge);
+      } else {
+        laneRightEdges[assigned] = rightEdge;
+      }
+      item.lane = assigned;
+    }
+
+    const maxLane = Math.max(0, laneRightEdges.length - 1);
+    const LANE_STEP = 18;
+    const extraTop = maxLane * LANE_STEP;
+    const axisY = 72 + extraTop;
+    const viewHeight = 120 + extraTop;
+    const jumpControlY = jump
+      ? Math.min(axisY - 56, axisY - 22 - maxLane * LANE_STEP - 20)
+      : 0;
+    const topShift = jump && jumpControlY < 16 ? 16 - jumpControlY : 0;
+    const finalAxisY = axisY + topShift;
+    const finalViewHeight = viewHeight + topShift;
+
     return (
       <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 overflow-x-auto">
-        <svg viewBox="0 0 520 120" className="w-full min-w-[340px] max-w-xl mx-auto">
+        <svg
+          viewBox={`0 0 520 ${finalViewHeight}`}
+          className="w-full min-w-[340px] max-w-xl mx-auto"
+        >
           {/* Луч и стрелка */}
           <g className="text-slate-600">
             <line
               x1={28}
-              y1={72}
+              y1={finalAxisY}
               x2={498}
-              y2={72}
+              y2={finalAxisY}
               stroke="currentColor"
               strokeWidth={3}
               strokeLinecap="round"
             />
-            <polygon points="502,72 490,66 490,78" fill="currentColor" />
+            <polygon
+              points={`502,${finalAxisY} 490,${finalAxisY - 6} 490,${finalAxisY + 6}`}
+              fill="currentColor"
+            />
           </g>
 
           {/* Штрихи и подписи */}
@@ -186,16 +241,16 @@ export default function SlideVisualBox({
               <g key={idx} className="text-slate-500">
                 <line
                   x1={x}
-                  y1={isEnd ? 62 : 65}
+                  y1={isEnd ? finalAxisY - 10 : finalAxisY - 7}
                   x2={x}
-                  y2={isEnd ? 82 : 79}
+                  y2={isEnd ? finalAxisY + 10 : finalAxisY + 7}
                   stroke="currentColor"
                   strokeWidth={isEnd ? 2.5 : 1.8}
                 />
                 {showLabel && (
                   <text
                     x={x}
-                    y={98}
+                    y={finalAxisY + 26}
                     textAnchor="middle"
                     fontSize={ticks.length > 11 ? 10 : 11}
                     fontWeight={isEnd ? 800 : 700}
@@ -212,7 +267,7 @@ export default function SlideVisualBox({
           {jump && (
             <g>
               <path
-                d={`M ${jFromX} 64 Q ${jMidX} 16 ${jToX} 64`}
+                d={`M ${jFromX} ${finalAxisY - 8} Q ${jMidX} ${jumpControlY + topShift} ${jToX} ${finalAxisY - 8}`}
                 fill="none"
                 stroke="#10B981"
                 strokeWidth={3}
@@ -221,7 +276,7 @@ export default function SlideVisualBox({
               {jump.label && (
                 <text
                   x={jMidX}
-                  y={24}
+                  y={Math.max(14, jumpControlY + topShift + 8)}
                   textAnchor="middle"
                   fontSize={12}
                   fontWeight={800}
@@ -234,26 +289,39 @@ export default function SlideVisualBox({
           )}
 
           {/* Выделенные точки */}
-          {(visual.points || []).map((pt, i) => {
-            const x = toX(pt.value);
+          {placedPoints.map(({ pt, idx, x, labelX, lane }) => {
             const hl = pt.highlight !== false;
+            const color = hl ? '#6366F1' : '#0EA5E9';
+            const labelY = finalAxisY - 20 - lane * LANE_STEP;
             return (
-              <g key={i}>
+              <g key={idx}>
+                {lane > 0 && (
+                  <line
+                    x1={x}
+                    y1={finalAxisY - 8}
+                    x2={x}
+                    y2={labelY + 4}
+                    stroke={color}
+                    strokeWidth={1.25}
+                    strokeDasharray="2 2"
+                    opacity={0.55}
+                  />
+                )}
                 <circle
                   cx={x}
-                  cy={72}
+                  cy={finalAxisY}
                   r={hl ? 7 : 5}
-                  fill={hl ? '#6366F1' : '#0EA5E9'}
+                  fill={color}
                   stroke="#FFFFFF"
                   strokeWidth={2.5}
                 />
                 <text
-                  x={x}
-                  y={52}
+                  x={labelX}
+                  y={labelY}
                   textAnchor="middle"
-                  fontSize={12}
+                  fontSize={labelFontSize}
                   fontWeight={800}
-                  fill={hl ? '#6366F1' : '#0EA5E9'}
+                  fill={color}
                 >
                   {pt.label}
                 </text>

@@ -104,14 +104,19 @@ export function getTaskArchetype(task: GeneratedTask): string {
   return task.archetype || extractArchetype(task.signature);
 }
 
-export function normalizeTaskAnswer(val: string): string {
-  const normalized = val
+export function normalizeTaskAnswer(val: string, stripUnits = true): string {
+  let normalized = val
     .trim()
     .toLowerCase()
     .replace(/[−–—]/g, '-')
     .replace(/[·×*]/g, '*')
-    .replace(/\./g, ',')
-    .replace(/[%°]/g, '')
+    .replace(/\./g, ',');
+
+  if (stripUnits) {
+    normalized = normalized.replace(/[%°]/g, '');
+  }
+
+  normalized = normalized
     .replace(/\s+/g, ' ')
     .replace(/\s*([/,+\-*=()])\s*/g, '$1');
 
@@ -134,11 +139,12 @@ export function isTaskAnswerCorrect(
   userInput: string,
   task: GeneratedTask
 ): boolean {
-  const normInput = normalizeTaskAnswer(userInput);
+  const stripUnits = task.kind !== 'choice';
+  const normInput = normalizeTaskAnswer(userInput, stripUnits);
   if (!normInput) return false;
 
-  const validList = [task.answer, ...(task.acceptedAnswers || [])].map(
-    normalizeTaskAnswer
+  const validList = [task.answer, ...(task.acceptedAnswers || [])].map((ans) =>
+    normalizeTaskAnswer(ans, stripUnits)
   );
 
   if (validList.includes(normInput)) return true;
@@ -148,7 +154,7 @@ export function isTaskAnswerCorrect(
     .trim()
     .replace(/^[a-zа-яёA-ZА-ЯЁ]{1,6}\s*=\s*/, '');
   if (withoutVar !== userInput.trim()) {
-    const normWithoutVar = normalizeTaskAnswer(withoutVar);
+    const normWithoutVar = normalizeTaskAnswer(withoutVar, stripUnits);
     if (normWithoutVar) {
       return validList.some(
         (ans) => !ans.includes('=') && ans === normWithoutVar
