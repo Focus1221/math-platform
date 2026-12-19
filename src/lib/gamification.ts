@@ -79,6 +79,36 @@ export const BADGES: BadgeDef[] = [
     title: 'Звёздная коллекция',
     description: 'Собери 3 из 3 звёзд в 5 уроках',
   },
+  {
+    id: 'arena_boss_slayer',
+    icon: '🐉',
+    title: 'Победитель босса',
+    description: 'Победи босса вместе с классом на Арене',
+  },
+  {
+    id: 'arena_sniper',
+    icon: '🎯',
+    title: 'Снайпер Арены',
+    description: 'Закончи матч Арены с точностью ≥85% (от 5 задач)',
+  },
+  {
+    id: 'arena_mvp',
+    icon: '⚔️',
+    title: 'Призёр Арены',
+    description: 'Войди в Топ-3 класса в матче Арены',
+  },
+  {
+    id: 'daily_champion',
+    icon: '🌅',
+    title: 'Решатель дня',
+    description: 'Реши «Задачу дня» на главной странице',
+  },
+  {
+    id: 'shop_collector',
+    icon: '🛍️',
+    title: 'Коллекционер',
+    description: 'Открой свою первую награду в магазине XP',
+  },
 ];
 
 export const LEVELS = [

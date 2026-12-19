@@ -6,6 +6,9 @@ import ArenaHostView from './ArenaHostView';
 import ArenaPlayerView from './ArenaPlayerView';
 import { playSound } from '@/lib/audio/sound';
 import { PLAYER_AVATARS } from '@/lib/arena/types';
+import { getUnlockedShopAvatars, useShopState } from '@/lib/gamification/shop';
+import { useLocale } from '@/lib/i18n/locale';
+import { UI_DICT } from '@/lib/i18n/dictionaries';
 import type { Profile } from '@/types/db';
 
 interface Props {
@@ -33,11 +36,16 @@ function resolvePlayerId(profile: Profile | null): string {
 
 export default function ArenaClient({ profile, initialCode = '' }: Props) {
   const isTeacher = profile?.role === 'teacher';
+  const locale = useLocale();
+  const dict = UI_DICT[locale];
+  const shopState = useShopState();
+  const shopAvatars = getUnlockedShopAvatars(shopState);
 
   const [view, setView] = useState<'menu' | 'host' | 'player'>('menu');
   const [codeInput, setCodeInput] = useState(initialCode);
   const [nameInput, setNameInput] = useState(profile?.full_name || '');
-  const [avatar, setAvatar] = useState(PLAYER_AVATARS[0]);
+  const [chosenAvatar, setChosenAvatar] = useState<string | null>(null);
+  const avatar = chosenAvatar || shopState.equippedAvatar || PLAYER_AVATARS[0];
   const [playerId, setPlayerId] = useState('');
   const [joinError, setJoinError] = useState('');
 
@@ -82,10 +90,10 @@ export default function ArenaClient({ profile, initialCode = '' }: Props) {
             <section className="rounded-3xl bg-gradient-to-br from-indigo-600 via-violet-600 to-rose-600 text-white p-6 sm:p-7 shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="space-y-1.5">
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 text-xs font-extrabold">
-                  <span>⚔️ Живая игра на весь класс</span>
+                  <span>{dict.arenaHeroBadge}</span>
                 </div>
                 <h1 className="text-2xl sm:text-3xl font-black tracking-tight">
-                  Математическая Арена
+                  {dict.arenaHeroTitle}
                 </h1>
                 <p className="text-xs sm:text-sm text-white/90 max-w-xl">
                   Побеждайте Босса темы всей командой или устройте живой баттл на скорость и серию критов прямо на уроке!
@@ -162,6 +170,11 @@ export default function ArenaClient({ profile, initialCode = '' }: Props) {
               <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-slate-700">
                   Выбери аватар
+                  {shopAvatars.length > 0 && (
+                    <span className="ml-1.5 text-[10px] font-extrabold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded-full">
+                      +{shopAvatars.length} из магазина
+                    </span>
+                  )}
                 </label>
                 <div className="grid grid-cols-6 gap-1.5">
                   {PLAYER_AVATARS.map((em) => (
@@ -170,12 +183,30 @@ export default function ArenaClient({ profile, initialCode = '' }: Props) {
                       type="button"
                       onClick={() => {
                         playSound('click');
-                        setAvatar(em);
+                        setChosenAvatar(em);
                       }}
                       className={`h-11 rounded-xl border-2 text-2xl flex items-center justify-center transition ${
                         avatar === em
                           ? 'bg-indigo-50 border-indigo-500 scale-105'
                           : 'bg-slate-50 border-slate-200 hover:border-indigo-300'
+                      }`}
+                    >
+                      {em}
+                    </button>
+                  ))}
+                  {shopAvatars.map((em) => (
+                    <button
+                      key={`shop-${em}`}
+                      type="button"
+                      title="Эксклюзивный аватар из магазина XP"
+                      onClick={() => {
+                        playSound('click');
+                        setChosenAvatar(em);
+                      }}
+                      className={`h-11 rounded-xl border-2 text-2xl flex items-center justify-center transition ${
+                        avatar === em
+                          ? 'bg-amber-100 border-amber-500 scale-105 shadow-xs'
+                          : 'bg-amber-50/60 border-amber-200 hover:border-amber-400'
                       }`}
                     >
                       {em}

@@ -17,6 +17,7 @@ interface Props {
   profile: Profile | null;
   onHomeworkSubmitted?: () => void;
   onTasksCountChange?: (topicId: string, count: number) => void;
+  onAskTutor?: (problem: string, attempt: string) => void;
 }
 
 interface DraftGenTask {
@@ -212,6 +213,7 @@ export default function HomeworkTab({
   profile,
   onHomeworkSubmitted,
   onTasksCountChange,
+  onAskTutor,
 }: Props) {
   const supabase = useMemo(() => createClient(), []);
   const profileId = profile?.id;
@@ -1613,6 +1615,31 @@ export default function HomeworkTab({
                     )}
                   </div>
                 )}
+
+                {!topic.is_assessment &&
+                  !isStudentExam &&
+                  sub &&
+                  sub.is_correct === false &&
+                  onAskTutor && (
+                    <div className="pt-1 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playSound('click');
+                          onAskTutor(
+                            hw.question_md,
+                            sub.answer_text
+                              ? `Мой ответ: ${sub.answer_text}, но он оказался неверным.`
+                              : 'Я попробовал(а) решить задачу, но получил(а) неверный ответ.'
+                          );
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-extrabold transition"
+                      >
+                        <span>🦉</span>
+                        <span>Разобрать с Сократом</span>
+                      </button>
+                    </div>
+                  )}
               </div>
             );
           })}

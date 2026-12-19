@@ -13,6 +13,7 @@
 /result_parts
 # testing
 /coverage
+/test-artifacts
 /pdf-parts
 /code_dump
 

@@ -1,36 +1,62 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# MathHub — Интерактивная платформа по математике (РК, 5–6 классы)
 
-## Getting Started
+**MathHub** — веб-платформа для проведения живых уроков математики и самостоятельной подготовки учеников по учебной программе Республики Казахстан (КСП, ФО 1–10 баллов, СОР 25% / СОЧ 50% / ФО 25%, часовой пояс `Asia/Almaty`).
 
-First, run the development server:
+## Ключевые возможности
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+### Для учителя
+- **Интерактивные уроки и режим Доски**: слайды с KaTeX и SVG-графикой, встроенная доска (рисование, координатная плоскость, фигуры, указка), редактор тем и назначение уроков классу по дате.
+- **Живой урок и 15-секундная рефлексия «Светофор»**: синхронизация слайдов проектора и телефонов учеников через Supabase Realtime по 4-значному коду/QR, живые опросы и сбор понимания темы (`🍃` / `💛` / `💧`).
+- **Инструментарий на уроке (`🧰 Урок`)**: таймер этапа урока (работает в плавающем бейдже), колесо фортуны без повторов для опроса и умное деление класса на группы по балансу сил с сохранением в ФО урока.
+- **Оценивание по КСП и Журнал РК**: выставление ФО 1–10 баллов по дескрипторам, матрица успеваемости, расчёт четвертной оценки по формуле РК (25% ФО + 25% СОР + 50% СОЧ) с прогнозом проходного % на СОЧ, копирование колонки в Kundelik, экспорт CSV и готовый отчёт родителям в WhatsApp.
+- **Генератор печатных карточек и СОР (`/teacher/worksheets`)**: 1–35 вариантов на печать A4 (2 карточки на лист или 1 на лист), именные карточки по списку класса, QR-коды на тренажёр темы и отдельный лист с ключами и разборами для учителя.
+- **Математическая Арена (`/arena`)**: 3 режима (Босс-файт, Личный баттл, Битва команд 2–4 отряда), разбор Топ-3 сложных примеров на подиуме, автоначисление XP/бейджей, перенос результатов в дескриптор ФО по КСП и выгрузка отчёта CSV.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### Для ученика
+- **Страница «Сегодня» (`/today`)**: урок на сегодня, дедлайны ДЗ, проверенные работы, личные оценки ФО с комментариями учителя, **«Задача дня» (+30 XP)**, баннер **«Работа над ошибками»** и командная цель класса с мягким Топ-5.
+- **70 процедурных генераторов задач (5–6 классы) + 8 интерактивных тренажёров**: пицца дробей, делимость, координатный луч, транспортир, диаграммы Эйлера–Венна, проценты 10×10, диаграммы, генератор всех 4 четвертей 5 и 6 классов.
+- **Адаптивная «Работа над ошибками»**: промахи в тренажёрах и Арене автоматически попадают в банк пробелов; ученик решает ту же задачу или свежий аналог и получает `+10 XP`.
+- **ИИ-тьютор «Сократ» (Gemini Vision)**: многошаговый диалог наводящими вопросами (без выдачи готовых ответов на СОР/СОЧ), разбор по фото черновика из тетради и кнопка «Разобрать с Сократом» прямо из неверного ответа в ДЗ.
+- **Геймификация 2.0**: уровни XP, 13 достижений, магазин наград (монеты из XP без снижения уровня: эксклюзивные аватары для профиля и Арены, титулы, заморозка стрика `❄️`).
+- **Двуязычный интерфейс РУС / ҚАЗ и словарь терминов**: переключение языка навигации и встроенный поисковый словарь математических терминов 5–6 классов и оценивания РК.
+- **PWA и офлайн-режим**: кеширование статики и открытых страниц в Service Worker + индикатор офлайна.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Стек
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+- **Next.js 16.4** (App Router, `cacheComponents`), **React 19**, **TypeScript 5**
+- **Tailwind CSS 4**, **KaTeX** (`remark-math`, `rehype-katex`), **qrcode**
+- **Supabase** (Auth, PostgreSQL, Realtime, Storage)
+- **Google Gemini API** (ИИ-тьютор «Сократ» с поддержкой изображений)
 
-## Learn More
+## Быстрый старт
 
-To learn more about Next.js, take a look at the following resources:
+1. Установите зависимости:
+   ```bash
+   npm ci
+   ```
+2. Создайте `.env.local` со следующими переменными:
+   ```env
+   NEXT_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+   NEXT_PUBLIC_SUPABASE_ANON_KEY=...
+   SUPABASE_SERVICE_ROLE_KEY=...
+   GEMINI_API_KEY=...
+   ```
+3. (Опционально) Примените идемпотентную миграцию `supabase/migrations/20261219_platform_upgrades.sql` в Supabase SQL Editor для облачной синхронизации банка ошибок, магазина XP и архива рефлексий.
+4. Загрузите учебные программы:
+   ```bash
+   node scripts/seed-grade5.mjs
+   node scripts/seed-grade6.mjs
+   ```
+5. Запустите dev-сервер:
+   ```bash
+   npm run dev
+   ```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Скрипты и проверки
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `npm run dev` — локальный сервер разработки
+- `npm run build` — production-сборка Next.js
+- `npm run lint` — проверка ESLint
+- `npx tsc --noEmit` — строгая проверка типов TypeScript
+- `npm run test:generators` — прогон всех 70 процедурных генераторов (5–6 классы × 3 уровня × 30 сидов = 6 300 задач) и колоды Арены
+- `node scripts/healthcheck-db.mjs` — диагностика таблиц и колонок Supabase

@@ -20,6 +20,7 @@ import {
 } from '@/lib/arena/taskEngine';
 import {
   ARENA_BOSSES,
+  ARENA_TEAMS,
   calcAccuracy,
   calcHitReward,
   calcMissPenalty,
@@ -30,6 +31,7 @@ import {
   type PlayerJoinPayload,
   type PlayerMissPayload,
 } from '@/lib/arena/types';
+import { recordMistake } from '@/lib/mistakes/mistakeStore';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 
 interface Props {
@@ -86,6 +88,10 @@ export default function ArenaPlayerView({
     isSuper?: boolean;
   } | null>(null);
   const [confettiKey, setConfettiKey] = useState(0);
+  const [arenaReward, setArenaReward] = useState<{
+    awardedXp: number;
+    newBadges: { id: string; icon: string; title: string }[];
+  } | null>(null);
 
   const channelRef = useRef<RealtimeChannel | null>(null);
   const hostTokenRef = useRef<string | null>(null);
@@ -93,6 +99,7 @@ export default function ArenaPlayerView({
   const cardShownAtRef = useRef<number>(0);
   const nextTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastRoundKeyRef = useRef<string>('');
+  const rewardClaimedRoundRef = useRef<string>('');
   const finishedCelebratedRef = useRef<boolean>(false);
   const hasRoomRef = useRef<boolean>(false);
   const lastJoinAttemptRef = useRef<number>(0);
@@ -480,6 +487,16 @@ export default function ArenaPlayerView({
         setFreezeUntil(now + penalty.freezeMs);
         setFreezeLeftSec(Math.ceil(penalty.freezeMs / 1000));
 
+        recordMistake({
+          generatorId: room.generatorId || 'q1_natural',
+          difficulty: card.difficulty,
+          topicTitle: room.topicTitle || 'Арена',
+          prompt: card.baseTask.prompt,
+          answer: card.baseTask.answer,
+          hint: card.baseTask.hint,
+          steps: card.baseTask.steps,
+        });
+
         if (channelRef.current) {
           const missPayload: PlayerMissPayload = {
             id: playerId,
@@ -487,6 +504,8 @@ export default function ArenaPlayerView({
             avatar: playerAvatar,
             penaltyPoints: penalty.penaltyPoints,
             bossHeal: penalty.bossHeal,
+            prompt: card.prompt.slice(0, 220),
+            correctAnswer: card.correctDisplay.slice(0, 80),
           };
           void channelRef.current.send({
             type: 'broadcast',
@@ -574,6 +593,46 @@ export default function ArenaPlayerView({
     () => sortedPlayers.find((p) => p.id === playerId) || null,
     [sortedPlayers, playerId]
   );
+
+  const myTeam =
+    room && room.mode === 'teams' && meFromRoom?.teamId
+      ? ARENA_TEAMS.find((t) => t.id === meFromRoom.teamId) || null
+      : null;
+
+  // Автоматическое начисление XP и бейджей Арены для авторизованных учеников по итогам раунда
+  useEffect(() => {
+    if (!room || room.phase !== 'finished') return;
+    if (playerId.startsWith('guest-')) return;
+    const roundKey = lastRoundKeyRef.current || `${room.code}:${room.endsAt || 0}`;
+    if (rewardClaimedRoundRef.current === roundKey) return;
+
+    const solvedCount = meFromRoom?.solved ?? localSolved;
+    const wrongCount = meFromRoom?.wrong ?? localWrong;
+    if (solvedCount === 0 && wrongCount === 0) return;
+
+    rewardClaimedRoundRef.current = roundKey;
+    fetch('/api/arena/finish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        solved: solvedCount,
+        wrong: wrongCount,
+        rank: myRank ?? 99,
+        mode: room.mode,
+        victory: Boolean(room.victory),
+      }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.ok && Number(data.awardedXp || 0) > 0) {
+          setArenaReward({
+            awardedXp: Number(data.awardedXp),
+            newBadges: Array.isArray(data.newBadges) ? data.newBadges : [],
+          });
+        }
+      })
+      .catch(() => {});
+  }, [room, playerId, meFromRoom, localSolved, localWrong, myRank]);
 
   /* =====================================================================
      ЭКРАН 1: ПОДКЛЮЧЕНИЕ К КОМНАТЕ
@@ -1048,8 +1107,29 @@ export default function ArenaPlayerView({
         </h2>
         <p className="text-xs text-white/90 font-semibold">
           {playerAvatar} {playerName}
+          {myTeam ? ` · ${myTeam.emoji} ${myTeam.name}` : ''}
         </p>
       </div>
+
+      {arenaReward && arenaReward.awardedXp > 0 && (
+        <div className="rounded-3xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 text-white p-4 text-center shadow-sm space-y-1.5 animate-pop">
+          <div className="text-sm font-black">
+            ✨ +{arenaReward.awardedXp} XP начислено в твой профиль!
+          </div>
+          {arenaReward.newBadges.length > 0 && (
+            <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5">
+              {arenaReward.newBadges.map((b) => (
+                <span
+                  key={b.id}
+                  className="px-2.5 py-1 rounded-full bg-white/20 text-xs font-extrabold"
+                >
+                  {b.icon} Новый бейдж: {b.title}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="bg-white rounded-3xl border border-slate-200 p-5 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
         <div className="p-3 rounded-2xl bg-indigo-50 border border-indigo-100">

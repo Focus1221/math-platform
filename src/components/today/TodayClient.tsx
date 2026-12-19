@@ -4,7 +4,11 @@ import { useMemo, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import AppNav from '@/components/layout/AppNav';
 import GamificationHeader from '@/components/gamification/GamificationHeader';
+import DailyChallengeCard from '@/components/gamification/DailyChallengeCard';
 import { useGamification } from '@/hooks/useGamification';
+import { useMistakes } from '@/lib/mistakes/mistakeStore';
+import { useLocale } from '@/lib/i18n/locale';
+import { UI_DICT } from '@/lib/i18n/dictionaries';
 import { cleanSectionName, formatShortRuDate } from '@/lib/format/cleanTopic';
 import type { Course, Profile } from '@/types/db';
 
@@ -40,6 +44,32 @@ export interface RecentGradedCard {
   teacherComment: string;
 }
 
+export interface RecentFoCard {
+  id: string;
+  topicId: string;
+  topicOrder: number;
+  topicTitle: string;
+  courseSlug: string;
+  totalScore: number;
+  maxTotal: number;
+  isAbsent: boolean;
+  comment: string;
+  updatedAt: string;
+}
+
+export interface ClassCommunityData {
+  classroomName: string;
+  studentCount: number;
+  totalSolved: number;
+  goalTarget: number;
+  top5: Array<{
+    displayName: string;
+    xp: number;
+    streakDays: number;
+    isMe: boolean;
+  }>;
+}
+
 interface ClassroomOption {
   id: string;
   name: string;
@@ -64,6 +94,8 @@ interface Props {
   teacherClassrooms: ClassroomOption[];
   schedules: TodayScheduleCard[];
   recentGraded: RecentGradedCard[];
+  recentFoScores?: RecentFoCard[];
+  classCommunity?: ClassCommunityData | null;
   courses: Course[];
   stats: {
     completedTopics: number;
@@ -149,12 +181,16 @@ export default function TodayClient({
   teacherClassrooms,
   schedules,
   recentGraded,
+  recentFoScores = [],
+  classCommunity = null,
   courses,
   stats,
   todayIso,
   tomorrowIso,
 }: Props) {
   const isTeacher = profile?.role === 'teacher';
+  const locale = useLocale();
+  const dict = UI_DICT[locale];
   const [selectedClassId, setSelectedClassId] = useState<string>(
     teacherClassrooms[0]?.id || ''
   );
@@ -166,9 +202,13 @@ export default function TodayClient({
   );
   const lastLesson = useMemo(() => parseLastLesson(lastLessonRaw), [lastLessonRaw]);
 
-  const { stats: gamificationStats, rewardBanner } = useGamification(
-    Boolean(profile && !isTeacher)
-  );
+  const mistakes = useMistakes();
+
+  const {
+    stats: gamificationStats,
+    rewardBanner,
+    applyExternalReward,
+  } = useGamification(Boolean(profile && !isTeacher));
 
   const firstName = profile?.full_name?.trim().split(/\s+/)[0] || '';
   const defaultCourse = courses[0] || null;
@@ -254,7 +294,7 @@ export default function TodayClient({
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
-                {profile ? `Привет, ${firstName}!` : 'Добро пожаловать в MathHub'}
+                {profile ? `${dict.todayHello}, ${firstName}!` : dict.todayWelcome}
               </h1>
               {studentClassroom && (
                 <span className="px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-800 text-xs font-extrabold">
@@ -320,6 +360,43 @@ export default function TodayClient({
           <GamificationHeader stats={gamificationStats} rewardBanner={rewardBanner} />
         )}
 
+        {/* Банк ошибок: быстрый ремонт пробелов */}
+        {!isTeacher && mistakes.length > 0 && (
+          <div className="rounded-3xl bg-gradient-to-r from-amber-50 via-orange-50/70 to-rose-50/60 border-2 border-amber-300 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-pop">
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-amber-500 text-white flex items-center justify-center text-xl shrink-0 shadow-xs">
+                🔧
+              </div>
+              <div>
+                <div className="text-sm sm:text-base font-extrabold text-amber-950">
+                  Работа над ошибками: {mistakes.length}{' '}
+                  {mistakes.length === 1 ? 'задача' : mistakes.length < 5 ? 'задачи' : 'задач'}
+                </div>
+                <p className="text-xs text-amber-900/80 mt-0.5">
+                  Закрой сложные примеры из тренажёров и Арены — за каждую исправленную ошибку +10 XP!
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/simulators?sim=mistakes"
+              className="btn-tactile px-5 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-600 border-amber-700 text-white text-xs sm:text-sm font-extrabold text-center shrink-0"
+            >
+              🔧 Закрыть пробелы →
+            </Link>
+          </div>
+        )}
+
+        {/* Задача дня (+30 XP) */}
+        {!isTeacher && (
+          <DailyChallengeCard
+            todayIso={todayIso}
+            isLoggedIn={Boolean(profile)}
+            onReward={(xp, badges) =>
+              applyExternalReward(xp, badges, '🌅 Задача дня')
+            }
+          />
+        )}
+
         {/* Если гость ещё не вошёл */}
         {!profile && (
           <div className="bg-gradient-to-br from-indigo-600 to-violet-600 rounded-3xl p-6 text-white shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -348,7 +425,7 @@ export default function TodayClient({
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
                 <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
               </span>
-              На сегодня
+              {dict.todaySectionNow}
             </h2>
             <span className="text-xs font-semibold text-slate-400">
               {formatShortRuDate(todayIso)}
@@ -527,7 +604,7 @@ export default function TodayClient({
         {(activeHomework.length > 0 || recentGraded.length > 0) && (
           <section className="space-y-3">
             <h2 className="text-sm font-extrabold uppercase tracking-wider text-amber-700 flex items-center gap-2">
-              <span>📝</span> Домашние задания
+              <span>📝</span> {dict.todaySectionHw}
             </h2>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -618,12 +695,67 @@ export default function TodayClient({
           </section>
         )}
 
+        {/* БАЛЛЫ ФО НА УРОКАХ (ДЛЯ УЧЕНИКА) */}
+        {!isTeacher && recentFoScores.length > 0 && (
+          <section className="space-y-3">
+            <h2 className="text-sm font-extrabold uppercase tracking-wider text-teal-700 flex items-center gap-2">
+              <span>🎯</span> {dict.todaySectionFo}
+            </h2>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {recentFoScores.map((fo) => {
+                const ratio = fo.maxTotal > 0 ? fo.totalScore / fo.maxTotal : 0;
+                const tier = fo.isAbsent
+                  ? { icon: '—', label: 'Отсутствовал', cls: 'bg-slate-100 text-slate-500 border-slate-200' }
+                  : ratio >= 0.8
+                    ? { icon: '🍃', label: 'Высокий уровень', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' }
+                    : ratio >= 0.5
+                      ? { icon: '💛', label: 'Хороший темп', cls: 'bg-amber-50 text-amber-800 border-amber-200' }
+                      : { icon: '💧', label: 'Стоит повторить', cls: 'bg-sky-50 text-sky-800 border-sky-200' };
+                return (
+                  <Link
+                    key={fo.id}
+                    href={`/courses/${fo.courseSlug}?topic=${fo.topicId}`}
+                    prefetch={false}
+                    className="rounded-3xl bg-white border border-teal-200/80 hover:border-teal-400 p-4 flex flex-col justify-between gap-2.5 shadow-2xs transition"
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold ${tier.cls}`}
+                        >
+                          {tier.icon} {tier.label}
+                        </span>
+                        <span className="text-sm font-black text-teal-700 tabular-nums">
+                          {fo.isAbsent ? 'Н' : `${fo.totalScore} / ${fo.maxTotal}`}
+                        </span>
+                      </div>
+                      <div className="text-xs sm:text-sm font-extrabold text-slate-900 leading-snug">
+                        {fo.topicOrder ? `№${fo.topicOrder}. ` : ''}
+                        {fo.topicTitle}
+                      </div>
+                      {fo.comment && (
+                        <p className="text-[11px] text-slate-600 bg-teal-50/70 px-2.5 py-1.5 rounded-xl">
+                          💬 «{fo.comment}»
+                        </p>
+                      )}
+                    </div>
+                    <div className="text-[11px] font-bold text-teal-700">
+                      Открыть тему →
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {/* НА ЗАВТРА И БЛИЖАЙШИЕ УРОКИ */}
         {(tomorrowLessons.length > 0 || upcomingLessons.length > 0) && (
           <section className="space-y-3">
             <h2 className="text-sm font-extrabold uppercase tracking-wider text-sky-700 flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-sky-500 inline-block" />
-              На завтра и скоро
+              {dict.todaySectionUpcoming}
             </h2>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -685,11 +817,104 @@ export default function TodayClient({
           </section>
         )}
 
+        {/* КОМАНДНАЯ ЦЕЛЬ КЛАССА И МЯГКИЙ ТОП-5 */}
+        {!isTeacher && classCommunity && classCommunity.studentCount > 0 && (
+          <section className="rounded-3xl bg-white border border-slate-200 p-5 shadow-2xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-extrabold uppercase tracking-wider text-indigo-700 flex items-center gap-1.5">
+                  <span>🤝</span> Команда класса · {classCommunity.classroomName}
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Решаем тренажёры всем классом ({classCommunity.studentCount} уч.) к общей цели!
+                </p>
+              </div>
+              <span className="px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-black tabular-nums">
+                {classCommunity.totalSolved} / {classCommunity.goalTarget} задач
+              </span>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="h-3 w-full rounded-full bg-slate-100 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-teal-500 to-indigo-500 transition-all duration-500"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round(
+                        (classCommunity.totalSolved /
+                          Math.max(1, classCommunity.goalTarget)) *
+                          100
+                      )
+                    )}%`,
+                  }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
+                <span>
+                  Выполнено{' '}
+                  {Math.min(
+                    100,
+                    Math.round(
+                      (classCommunity.totalSolved /
+                        Math.max(1, classCommunity.goalTarget)) *
+                        100
+                    )
+                  )}
+                  % командной цели
+                </span>
+                <span>
+                  Осталось:{' '}
+                  {Math.max(0, classCommunity.goalTarget - classCommunity.totalSolved)}
+                </span>
+              </div>
+            </div>
+
+            {classCommunity.top5.length > 0 && (
+              <div className="space-y-2 pt-1">
+                <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                  ⭐ Лидеры класса по опыту (Топ-5)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                  {classCommunity.top5.map((row, idx) => {
+                    const medal =
+                      idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`;
+                    return (
+                      <div
+                        key={`${row.displayName}-${idx}`}
+                        className={`px-3 py-2 rounded-2xl border flex sm:flex-col items-center justify-between sm:justify-center gap-1 text-center ${
+                          row.isMe
+                            ? 'bg-indigo-50 border-indigo-300 ring-1 ring-indigo-200'
+                            : 'bg-slate-50/70 border-slate-200'
+                        }`}
+                      >
+                        <div className="flex sm:flex-col items-center gap-1.5 sm:gap-0.5 min-w-0">
+                          <span className="text-base font-black leading-none">{medal}</span>
+                          <span className="text-xs font-extrabold text-slate-900 truncate max-w-[120px]">
+                            {row.displayName}
+                            {row.isMe ? ' (ты)' : ''}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-indigo-700 tabular-nums">
+                          <span>{row.xp} XP</span>
+                          {row.streakDays > 0 && (
+                            <span className="text-amber-600">🔥{row.streakDays}</span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
         {/* БЫСТРЫЙ ВХОД В ТРЕНАЖЁРЫ */}
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-500">
-              Потренироваться прямо сейчас
+              {dict.todaySectionPractice}
             </h2>
             <Link
               href="/simulators"

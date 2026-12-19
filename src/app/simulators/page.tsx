@@ -7,10 +7,10 @@ import type { Profile } from '@/types/db';
 async function SimulatorsContent({
   searchParams,
 }: {
-  searchParams: Promise<{ sim?: string }>;
+  searchParams: Promise<{ sim?: string; gen?: string }>;
 }) {
   await connection();
-  const { sim } = await searchParams;
+  const { sim, gen } = await searchParams;
   const supabase = await createServerSupabase();
 
   const {
@@ -39,6 +39,7 @@ async function SimulatorsContent({
     <SimulatorsLabClient
       profile={profile}
       initialSim={sim}
+      initialGen={gen}
       initialSolved={initialSolved}
     />
   );
@@ -47,7 +48,7 @@ async function SimulatorsContent({
 export default function SimulatorsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ sim?: string }>;
+  searchParams: Promise<{ sim?: string; gen?: string }>;
 }) {
   return (
     <Suspense

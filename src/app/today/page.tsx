@@ -3,9 +3,12 @@ import { connection } from 'next/server';
 import { createServerSupabase } from '@/lib/supabase/server';
 import { getLocalDateISO } from '@/lib/format/cleanTopic';
 import TodayClient, {
+  type ClassCommunityData,
+  type RecentFoCard,
   type RecentGradedCard,
   type TodayScheduleCard,
 } from '@/components/today/TodayClient';
+import { getRubricMaxTotal, sanitizeKspRubric } from '@/lib/ksp/rubric';
 import type { Course, Profile } from '@/types/db';
 
 async function TodayContent() {
@@ -279,6 +282,115 @@ async function TodayContent() {
     }
   }
 
+  // Недавно выставленные баллы ФО на уроках (для ученика)
+  const recentFoScores: RecentFoCard[] = [];
+  if (user && !isTeacher) {
+    try {
+      const { createAdminSupabase } = await import('@/lib/supabase/admin');
+      const admin = createAdminSupabase();
+      const { data: foRows } = await admin
+        .from('lesson_fo_scores')
+        .select('id, topic_id, total_score, is_absent, comment, updated_at')
+        .eq('student_id', user.id)
+        .order('updated_at', { ascending: false })
+        .limit(6);
+
+      if (foRows && foRows.length > 0) {
+        const foTopicIds = Array.from(new Set(foRows.map((r) => String(r.topic_id))));
+        const { data: foTopics } = await admin
+          .from('topics')
+          .select('id, title, order_index, course_id, ksp_rubric')
+          .in('id', foTopicIds);
+
+        const foTopicMap = new Map(
+          (foTopics || []).map((t) => [String(t.id), t])
+        );
+
+        for (const r of foRows) {
+          const t = foTopicMap.get(String(r.topic_id));
+          const c = t ? courseMap.get(String(t.course_id)) : null;
+          if (!t || !c) continue;
+          const rubric = sanitizeKspRubric(t.ksp_rubric);
+          recentFoScores.push({
+            id: String(r.id || `${r.topic_id}`),
+            topicId: String(t.id),
+            topicOrder: Number(t.order_index || 0),
+            topicTitle: String(t.title || ''),
+            courseSlug: c.slug,
+            totalScore: Number(r.total_score || 0),
+            maxTotal: rubric ? getRubricMaxTotal(rubric) : 10,
+            isAbsent: Boolean(r.is_absent),
+            comment: String(r.comment || ''),
+            updatedAt: String(r.updated_at || ''),
+          });
+        }
+      }
+    } catch (err) {
+      console.warn('TodayPage FO fetch skipped:', err);
+    }
+  }
+
+  // Командная цель класса и мягкий Топ-5 (для ученика в классе)
+  let classCommunity: ClassCommunityData | null = null;
+  if (user && !isTeacher && profile?.classroom_id) {
+    try {
+      const { createAdminSupabase } = await import('@/lib/supabase/admin');
+      const admin = createAdminSupabase();
+      const { data: mates } = await admin
+        .from('profiles')
+        .select('id, full_name, xp, streak_days')
+        .eq('classroom_id', profile.classroom_id)
+        .eq('role', 'student');
+
+      if (mates && mates.length > 0) {
+        const mateIds = mates.map((m) => String(m.id));
+        const { data: mateProgress } = await admin
+          .from('topic_progress')
+          .select('sim_correct_count')
+          .in('student_id', mateIds);
+
+        const totalSolved = (mateProgress || []).reduce(
+          (acc, row) => acc + Number(row.sim_correct_count || 0),
+          0
+        );
+
+        const baseGoal = Math.max(150, mates.length * 25);
+        const goalTarget =
+          totalSolved >= baseGoal
+            ? Math.ceil((totalSolved + 50) / 100) * 100
+            : baseGoal;
+
+        const formatSoftName = (raw: string | null) => {
+          const parts = String(raw || 'Ученик').trim().split(/\s+/);
+          if (parts.length >= 2) {
+            return `${parts[0]} ${parts[1][0]}.`;
+          }
+          return parts[0] || 'Ученик';
+        };
+
+        const top5 = [...mates]
+          .sort((a, b) => Number(b.xp || 0) - Number(a.xp || 0))
+          .slice(0, 5)
+          .map((m) => ({
+            displayName: formatSoftName(m.full_name),
+            xp: Number(m.xp || 0),
+            streakDays: Number(m.streak_days || 0),
+            isMe: String(m.id) === user.id,
+          }));
+
+        classCommunity = {
+          classroomName: studentClassroom?.name || 'Наш класс',
+          studentCount: mates.length,
+          totalSolved,
+          goalTarget,
+          top5,
+        };
+      }
+    } catch (err) {
+      console.warn('TodayPage classCommunity fetch skipped:', err);
+    }
+  }
+
   return (
     <TodayClient
       profile={profile}
@@ -286,6 +398,8 @@ async function TodayContent() {
       teacherClassrooms={teacherClassrooms}
       schedules={schedules}
       recentGraded={recentGraded}
+      recentFoScores={recentFoScores}
+      classCommunity={classCommunity}
       courses={courses}
       stats={{ completedTopics, simSolved, bestStreak }}
       todayIso={todayIso}

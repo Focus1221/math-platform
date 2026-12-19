@@ -15,6 +15,7 @@ import { useGamification } from '@/hooks/useGamification';
 import { PRACTICE_STAR_TARGET } from '@/lib/gamification';
 import GamificationHeader from '@/components/gamification/GamificationHeader';
 import ThemePicker from '@/components/layout/ThemePicker';
+import LanguagePicker from '@/components/layout/LanguagePicker';
 import TheoryTab from './TheoryTab';
 import type { BoardViewMode } from './board/boardTypes';
 import ConfettiBurst from '@/components/ui/ConfettiBurst';
@@ -58,6 +59,10 @@ const TopicEditorModal = dynamic(() => import('./TopicEditorModal'), {
 });
 
 const ScheduleTopicModal = dynamic(() => import('./ScheduleTopicModal'), {
+  ssr: false,
+});
+
+const ClassroomToolkitModal = dynamic(() => import('./ClassroomToolkitModal'), {
   ssr: false,
 });
 
@@ -137,6 +142,10 @@ export default function CourseWorkspace({
   const [boardMode, setBoardMode] = useState(false);
   const [boardLayout, setBoardLayout] = useState<BoardViewMode>('glass');
   const [tutorOpen, setTutorOpen] = useState(false);
+  const [tutorPrefill, setTutorPrefill] = useState<{
+    problem: string;
+    attempt: string;
+  }>({ problem: '', attempt: '' });
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [lifeTaskOpen, setLifeTaskOpen] = useState(false);
   const [confettiKey, setConfettiKey] = useState(0);
@@ -181,6 +190,7 @@ export default function CourseWorkspace({
   const [completedIds, setCompletedIds] = useState<string[]>(initialCompletedIds);
   const [editingTopicModal, setEditingTopicModal] = useState(false);
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
+  const [toolkitOpen, setToolkitOpen] = useState(false);
 
   const [materials, setMaterials] = useState<Material[]>([]);
   const [notesDraft, setNotesDraft] = useState(
@@ -753,6 +763,7 @@ export default function CourseWorkspace({
           </div>
 
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <LanguagePicker />
             <ThemePicker compact />
 
             <button
@@ -1310,6 +1321,7 @@ export default function CourseWorkspace({
                 materials={materials}
                 canEdit={teacherMode}
                 boardMode={boardMode}
+                profile={profile}
                 onTopicUpdated={(upd) =>
                   setTopics((prev) =>
                     prev.map((t) => (t.id === upd.id ? upd : t))
@@ -1358,6 +1370,10 @@ export default function CourseWorkspace({
                   profile={profile}
                   onHomeworkSubmitted={handleHomeworkDone}
                   onTasksCountChange={handleHomeworkCountChange}
+                  onAskTutor={(problem, attempt) => {
+                    setTutorPrefill({ problem, attempt });
+                    setTutorOpen(true);
+                  }}
                 />
 
                 {!boardMode && !isTopicDone && (
@@ -1469,6 +1485,7 @@ export default function CourseWorkspace({
           type="button"
           onClick={() => {
             playSound('click');
+            setTutorPrefill({ problem: '', attempt: '' });
             setTutorOpen(true);
           }}
           title={
@@ -1516,6 +1533,8 @@ export default function CourseWorkspace({
             <AiTutorTab
               topic={activeTopic}
               profile={profile}
+              initialProblem={tutorPrefill.problem}
+              initialAttempt={tutorPrefill.attempt}
               onClose={() => setTutorOpen(false)}
               onGoToTheory={() => {
                 setActiveTab('theory');
@@ -1591,6 +1610,15 @@ export default function CourseWorkspace({
               return rest;
             });
           }}
+        />
+      )}
+      {isTeacher && (
+        <ClassroomToolkitModal
+          open={toolkitOpen}
+          classrooms={classrooms}
+          activeTopicId={activeTopic?.id || ''}
+          activeTopicTitle={activeTopic?.title || ''}
+          onClose={() => setToolkitOpen(false)}
         />
       )}
     </div>

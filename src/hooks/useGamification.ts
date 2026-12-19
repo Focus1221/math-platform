@@ -132,6 +132,48 @@ export function useGamification(enabled = true) {
     [recordAction]
   );
 
+  const refresh = useCallback(async () => {
+    if (!enabled) return;
+    try {
+      const res = await fetch('/api/student/gamification', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.stats) setStats(data.stats);
+      if (data.starsMap) setStarsMap(data.starsMap);
+    } catch {
+      // Игнорируем временный сбой сети
+    }
+  }, [enabled]);
+
+  const applyExternalReward = useCallback(
+    (awardedXp: number, newBadges: BadgeDef[] = [], label?: string) => {
+      if (awardedXp > 0 || newBadges.length > 0) {
+        setStats((prev) => {
+          if (!prev) return prev;
+          const badgeSet = new Set(prev.badges || []);
+          for (const b of newBadges) badgeSet.add(b.id);
+          return {
+            ...prev,
+            xp: prev.xp + Math.max(0, awardedXp),
+            badges: Array.from(badgeSet),
+          };
+        });
+        playSound('celebrate');
+        const parts: string[] = [];
+        if (label) parts.push(label);
+        if (awardedXp > 0) parts.push(`+${awardedXp} XP`);
+        if (newBadges.length > 0) {
+          parts.push(
+            `Новая награда: ${newBadges.map((b) => `${b.icon} ${b.title}`).join(', ')}`
+          );
+        }
+        showBanner(`🎉 ${parts.join(' · ')}`);
+      }
+      refresh();
+    },
+    [refresh, showBanner]
+  );
+
   return {
     stats,
     starsMap,
@@ -140,5 +182,7 @@ export function useGamification(enabled = true) {
     markSlidesDone,
     reportPracticeSolved,
     markHomeworkDone,
+    refresh,
+    applyExternalReward,
   };
 }

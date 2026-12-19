@@ -1,15 +1,17 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import MathMarkdown from './MathMarkdown';
 import SlideVisualBox from './SlideVisualBox';
+import LiveLessonPanel from './LiveLessonPanel';
 import { playSound } from '@/lib/audio/sound';
-import type { LessonSlide, SlideType, Topic } from '@/types/db';
+import type { LessonSlide, Profile, SlideType, Topic } from '@/types/db';
 
 interface Props {
   topic: Topic;
   boardMode?: boolean;
   isTeacherView?: boolean;
+  profile?: Profile | null;
   onSlidesCompleted?: () => void;
   onGoToPractice?: () => void;
 }
@@ -111,6 +113,7 @@ export default function LessonSlidesPlayer({
   topic,
   boardMode = false,
   isTeacherView = false,
+  profile = null,
   onSlidesCompleted,
   onGoToPractice,
 }: Props) {
@@ -126,6 +129,19 @@ export default function LessonSlidesPlayer({
   const [revealedSteps, setRevealedSteps] = useState<Record<string, number>>({});
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
   const [completedDeck, setCompletedDeck] = useState(false);
+  const voteSenderRef = useRef<((slideId: string, optionIndex: number) => void) | null>(
+    null
+  );
+
+  const handleRemoteSlideChange = useCallback(
+    (nextIdx: number) => {
+      setViewMode('slides');
+      setIndex(Math.max(0, Math.min(slides.length - 1, nextIdx)));
+    },
+    [slides.length]
+  );
+
+  const isTeacher = isTeacherView || profile?.role === 'teacher';
 
   useEffect(() => {
     setIndex(0);
@@ -187,6 +203,7 @@ export default function LessonSlidesPlayer({
 
   function handleSelectQuiz(slideId: string, optionIdx: number, correctIdx: number) {
     setQuizAnswers((prev) => ({ ...prev, [slideId]: optionIdx }));
+    voteSenderRef.current?.(slideId, optionIdx);
     if (optionIdx === correctIdx) {
       playSound('success');
     } else {
@@ -204,6 +221,16 @@ export default function LessonSlidesPlayer({
 
   return (
     <div className="space-y-4">
+      <LiveLessonPanel
+        topicId={topic.id}
+        slideIndex={safeIndex}
+        activeSlide={slide}
+        isTeacher={isTeacher}
+        profile={profile}
+        onRemoteSlideChange={handleRemoteSlideChange}
+        voteSenderRef={voteSenderRef}
+      />
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200">

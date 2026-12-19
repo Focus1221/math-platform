@@ -8,7 +8,7 @@ import { showToast } from '@/lib/ui/feedbackStore';
 import LessonSlidesPlayer from './LessonSlidesPlayer';
 import MaterialPreviewModal, { isSafeHttpUrl } from './MaterialPreviewModal';
 import LiveLessonScenes, { detectScenePack } from './scenes/LiveLessonScenes';
-import type { Material, Topic } from '@/types/db';
+import type { Material, Profile, Topic } from '@/types/db';
 
 const SlideStudioPanel = dynamic(() => import('./SlideStudioPanel'), {
   loading: () => (
@@ -23,6 +23,7 @@ interface Props {
   materials: Material[];
   canEdit: boolean;
   boardMode?: boolean;
+  profile?: Profile | null;
   onTopicUpdated: (updated: Topic) => void;
   onMaterialsChanged: (next: Material[]) => void;
   onSlidesCompleted?: () => void;
@@ -101,6 +102,7 @@ export default function TheoryTab({
   materials,
   canEdit,
   boardMode = false,
+  profile = null,
   onTopicUpdated,
   onMaterialsChanged,
   onSlidesCompleted,
@@ -112,7 +114,10 @@ export default function TheoryTab({
   const hasLiveScenes = Boolean(detectScenePack(topic));
   const [prevTopicId, setPrevTopicId] = useState(topic.id);
   const [prevTheoryMd, setPrevTheoryMd] = useState(topic.theory_md);
-  const [showTextNotes, setShowTextNotes] = useState(false);
+  const [showTextNotes, setShowTextNotes] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return Boolean(new URLSearchParams(window.location.search).get('live'));
+  });
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(topic.theory_md || '');
@@ -362,6 +367,7 @@ export default function TheoryTab({
                   topic={topic}
                   boardMode={boardMode}
                   isTeacherView={canEdit}
+                  profile={profile}
                   onSlidesCompleted={onSlidesCompleted}
                   onGoToPractice={onGoToPractice}
                 />

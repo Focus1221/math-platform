@@ -5,25 +5,33 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import ThemePicker from '@/components/layout/ThemePicker';
+import LanguagePicker from '@/components/layout/LanguagePicker';
 import { isSoundEnabled, playSound, setSoundEnabled } from '@/lib/audio/sound';
+import { useLocale } from '@/lib/i18n/locale';
+import { UI_DICT } from '@/lib/i18n/dictionaries';
 import type { Profile } from '@/types/db';
 
 interface Props {
   profile: Profile | null;
 }
 
-const MAIN_LINKS = [
-  { href: '/today', label: 'Сегодня', shortLabel: 'Сегодня', icon: '🏠' },
-  { href: '/courses', label: 'Карта тем', shortLabel: 'Карта', icon: '🗺️' },
-  { href: '/simulators', label: 'Тренажёры', shortLabel: 'Игры', icon: '🎮' },
-  { href: '/arena', label: 'Арена', shortLabel: 'Арена', icon: '⚔️' },
-];
-
 export default function AppNav({ profile }: Props) {
   const pathname = usePathname();
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
   const isTeacher = profile?.role === 'teacher';
+  const locale = useLocale();
+  const dict = UI_DICT[locale];
+
+  const mainLinks = useMemo(
+    () => [
+      { href: '/today', label: dict.navToday, shortLabel: dict.navToday, icon: '🏠' },
+      { href: '/courses', label: dict.navCourses, shortLabel: dict.navCoursesShort, icon: '🗺️' },
+      { href: '/simulators', label: dict.navSimulators, shortLabel: dict.navSimulatorsShort, icon: '🎮' },
+      { href: '/arena', label: dict.navArena, shortLabel: dict.navArena, icon: '⚔️' },
+    ],
+    [dict]
+  );
 
   const [soundOn, setSoundOn] = useState(true);
   const [teacherMenuOpen, setTeacherMenuOpen] = useState(false);
@@ -64,7 +72,7 @@ export default function AppNav({ profile }: Props) {
   return (
     <>
       <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
-        <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
+        <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-2 sm:gap-3">
           {/* Логотип */}
           <Link href="/today" className="flex items-center gap-2.5 shrink-0 group">
             <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 text-white flex items-center justify-center font-extrabold text-lg shadow-sm group-hover:scale-105 transition">
@@ -75,14 +83,14 @@ export default function AppNav({ profile }: Props) {
                 MathHub
               </div>
               <div className="text-[11px] font-semibold text-slate-500 hidden sm:block">
-                {isTeacher ? 'Студия учителя' : 'Живая математика'}
+                {isTeacher ? dict.brandSubTeacher : dict.brandSubStudent}
               </div>
             </div>
           </Link>
 
           {/* 4 главные вкладки (ПК / планшет) */}
           <nav className="hidden md:flex items-center gap-1 p-1.5 bg-slate-100/90 rounded-2xl border border-slate-200/70">
-            {MAIN_LINKS.map((item) => {
+            {mainLinks.map((item) => {
               const active =
                 pathname === item.href ||
                 (item.href !== '/today' && pathname.startsWith(item.href));
@@ -104,8 +112,8 @@ export default function AppNav({ profile }: Props) {
             })}
           </nav>
 
-          {/* Правая часть: компактное меню учителя, стиль, звук, профиль */}
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          {/* Правая часть: кабинет учителя, язык/словарь, стиль, звук, профиль */}
+          <div className="flex items-center gap-1.5">
             {isTeacher && (
               <div className="relative" ref={menuRef}>
                 <button
@@ -118,12 +126,12 @@ export default function AppNav({ profile }: Props) {
                   }`}
                 >
                   <span>👨‍🏫</span>
-                  <span className="hidden sm:inline">Кабинет</span>
+                  <span className="hidden sm:inline">{dict.navCabinet}</span>
                   <span className="text-[10px]">▾</span>
                 </button>
 
                 {teacherMenuOpen && (
-  <div className="theme-popover fixed left-3 right-3 top-[68px] sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-60 bg-white rounded-2xl border border-slate-200 shadow-xl p-1.5 space-y-1 z-50 animate-pop">
+                  <div className="theme-popover fixed left-3 right-3 top-[68px] sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-64 bg-white rounded-2xl border border-slate-200 shadow-xl p-1.5 space-y-1 z-50 animate-pop">
                     <Link
                       href="/teacher/journal"
                       onClick={() => setTeacherMenuOpen(false)}
@@ -131,36 +139,48 @@ export default function AppNav({ profile }: Props) {
                     >
                       <span className="text-base">📊</span>
                       <div>
-                        <div>Журнал и классы</div>
+                        <div>{dict.teacherJournalTitle}</div>
                         <div className="text-[10px] font-medium text-slate-500">
-                          PIN-карточки, оценки, CSV
+                          {dict.teacherJournalDesc}
                         </div>
                       </div>
                     </Link>
                     <Link
-  href="/teacher/fo"
-  onClick={() => setTeacherMenuOpen(false)}
-  className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl hover:bg-emerald-50 text-xs font-bold text-slate-800 transition"
->
-  <span className="text-base">🎯</span>
-  <div>
-    <div>Оценивание по КСП</div>
-    <div className="text-[10px] font-medium text-slate-500">
-      Дескрипторы, ФО 1–10 б., группы
-    </div>
-  </div>
-</Link>
+                      href="/teacher/fo"
+                      onClick={() => setTeacherMenuOpen(false)}
+                      className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl hover:bg-emerald-50 text-xs font-bold text-slate-800 transition"
+                    >
+                      <span className="text-base">🎯</span>
+                      <div>
+                        <div>{dict.teacherFoTitle}</div>
+                        <div className="text-[10px] font-medium text-slate-500">
+                          {dict.teacherFoDesc}
+                        </div>
+                      </div>
+                    </Link>
                     <Link
-                    
                       href="/teacher/submissions"
                       onClick={() => setTeacherMenuOpen(false)}
                       className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl hover:bg-amber-50 text-xs font-bold text-slate-800 transition"
                     >
                       <span className="text-base">📥</span>
                       <div>
-                        <div>Проверка ДЗ</div>
+                        <div>{dict.teacherSubmissionsTitle}</div>
                         <div className="text-[10px] font-medium text-slate-500">
-                          Фото тетрадей по классам
+                          {dict.teacherSubmissionsDesc}
+                        </div>
+                      </div>
+                    </Link>
+                    <Link
+                      href="/teacher/worksheets"
+                      onClick={() => setTeacherMenuOpen(false)}
+                      className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl hover:bg-violet-50 text-xs font-bold text-slate-800 transition"
+                    >
+                      <span className="text-base">🖨️</span>
+                      <div>
+                        <div>{dict.teacherWorksheetsTitle}</div>
+                        <div className="text-[10px] font-medium text-slate-500">
+                          {dict.teacherWorksheetsDesc}
                         </div>
                       </div>
                     </Link>
@@ -168,6 +188,9 @@ export default function AppNav({ profile }: Props) {
                 )}
               </div>
             )}
+
+            {/* Переключатель языка РУС/ҚАЗ и словарь терминов */}
+            <LanguagePicker />
 
             {/* Выбор стиля платформы */}
             <ThemePicker />
@@ -196,7 +219,7 @@ export default function AppNav({ profile }: Props) {
                   onClick={handleLogout}
                   className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-xs font-bold text-slate-600 transition"
                 >
-                  Выйти
+                  {dict.logout}
                 </button>
               </div>
             ) : (
@@ -204,7 +227,7 @@ export default function AppNav({ profile }: Props) {
                 href="/login"
                 className="btn-tactile px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 text-white text-xs font-extrabold transition"
               >
-                Войти
+                {dict.login}
               </Link>
             )}
           </div>
@@ -214,7 +237,7 @@ export default function AppNav({ profile }: Props) {
       {/* Эргономичная нижняя мобильная навигация */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-1.5 pt-1.5 pb-2 shadow-lg">
         <div className={`grid gap-1 ${isTeacher ? 'grid-cols-5' : 'grid-cols-4'}`}>
-          {MAIN_LINKS.map((item) => {
+          {mainLinks.map((item) => {
             const active =
               pathname === item.href ||
               (item.href !== '/today' && pathname.startsWith(item.href));
@@ -244,7 +267,7 @@ export default function AppNav({ profile }: Props) {
               }`}
             >
               <span className="text-lg leading-none">📊</span>
-              <span className="truncate">Журнал</span>
+              <span className="truncate">{dict.navJournalShort}</span>
             </Link>
           )}
         </div>

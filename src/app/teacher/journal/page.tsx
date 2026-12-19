@@ -11,6 +11,8 @@ import JournalClient, {
   type StudentRow,
   type TopicScoreEntry,
 } from '@/components/teacher/JournalClient';
+import { getRubricMaxTotal, sanitizeKspRubric } from '@/lib/ksp/rubric';
+import type { FoQuarterEntry } from '@/lib/ksp/quarterGrade';
 
 type AdminClient = ReturnType<typeof createAdminSupabase>;
 type EmailMap = Map<string, string>;
@@ -137,6 +139,34 @@ async function fetchSubmissionsForStudents(
   return all;
 }
 
+async function fetchFoScoresForStudents(
+  admin: AdminClient,
+  topicIds: string[],
+  studentIds: string[]
+): Promise<FoQuarterEntry[]> {
+  if (topicIds.length === 0 || studentIds.length === 0) return [];
+  const all: FoQuarterEntry[] = [];
+  try {
+    for (let i = 0; i < studentIds.length; i += IN_CHUNK_SIZE) {
+      const studentChunk = studentIds.slice(i, i + IN_CHUNK_SIZE);
+      const rows = await fetchAllPages<FoQuarterEntry>((from, to) =>
+        admin
+          .from('lesson_fo_scores')
+          .select('student_id, topic_id, total_score, is_absent, group_no, comment')
+          .in('topic_id', topicIds)
+          .in('student_id', studentChunk)
+          .order('student_id')
+          .order('topic_id')
+          .range(from, to)
+      );
+      all.push(...rows);
+    }
+  } catch (err) {
+    console.warn('fetchFoScoresForStudents skipped:', err);
+  }
+  return all;
+}
+
 async function JournalContent({
   searchParams,
 }: {
@@ -234,7 +264,7 @@ async function JournalContent({
     activeCourseId
       ? admin
           .from('topics')
-          .select('id, course_id, order_index, quarter, title, is_assessment')
+          .select('id, course_id, order_index, quarter, title, is_assessment, sim_type, ksp_rubric')
           .eq('course_id', activeCourseId)
           .eq('quarter', activeQuarter)
           .order('order_index')
@@ -258,7 +288,7 @@ async function JournalContent({
   const topicIds = quarterTopics.map((t) => t.id);
   const ownedStudentIds = studentProfiles.map((p) => p.id);
 
-  const [emailMap, taskRows, progressRows] = await Promise.all([
+  const [emailMap, taskRows, progressRows, foScoreRows] = await Promise.all([
     emailStudentIds.length > 0
       ? fetchEmailsByStudentIds(admin, emailStudentIds)
       : Promise.resolve<EmailMap>(new Map()),
@@ -273,6 +303,7 @@ async function JournalContent({
         )
       : Promise.resolve([]),
     fetchProgressForStudents(admin, topicIds, ownedStudentIds),
+    fetchFoScoresForStudents(admin, topicIds, ownedStudentIds),
   ]);
 
   const taskIds = taskRows.map((t) => t.id);
@@ -304,10 +335,20 @@ async function JournalContent({
     );
   }
 
-  const topics: JournalTopic[] = quarterTopics.map((t) => ({
-    ...t,
-    maxPoints: topicMaxPoints.get(t.id) || 0,
-  }));
+  const topics: JournalTopic[] = quarterTopics.map((t) => {
+    const rubric = sanitizeKspRubric((t as { ksp_rubric?: unknown }).ksp_rubric);
+    return {
+      id: t.id,
+      course_id: t.course_id,
+      order_index: t.order_index,
+      quarter: t.quarter,
+      title: t.title,
+      is_assessment: Boolean(t.is_assessment),
+      sim_type: String((t as { sim_type?: string | null }).sim_type || 'arithmetic'),
+      maxPoints: topicMaxPoints.get(t.id) || 0,
+      foMaxPoints: rubric ? getRubricMaxTotal(rubric) : 10,
+    };
+  });
 
   const topicScores: TopicScoreEntry[] = [];
   for (const sub of submissionRows) {
@@ -332,6 +373,7 @@ async function JournalContent({
       topics={topics}
       progressList={progressRows}
       topicScores={topicScores}
+      foScores={foScoreRows}
     />
   );
 }

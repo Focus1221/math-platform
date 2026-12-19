@@ -11,7 +11,11 @@ import SetsVennSim from '@/components/simulators/SetsVennSim';
 import PercentGridSim from '@/components/simulators/PercentGridSim';
 import DiagramsSim from '@/components/simulators/DiagramsSim';
 import TaskGeneratorSim from '@/components/simulators/TaskGeneratorSim';
+import MistakeRepairSim from '@/components/simulators/MistakeRepairSim';
 import { useGamification } from '@/hooks/useGamification';
+import { useMistakes } from '@/lib/mistakes/mistakeStore';
+import { useLocale } from '@/lib/i18n/locale';
+import { UI_DICT } from '@/lib/i18n/dictionaries';
 import { playSound } from '@/lib/audio/sound';
 import type { Profile } from '@/types/db';
 
@@ -23,7 +27,8 @@ type SimId =
   | 'sets'
   | 'percent_grid'
   | 'diagrams'
-  | 'generator';
+  | 'generator'
+  | 'mistakes';
 
 const SIM_LIST: { id: SimId; icon: string; name: string; sub: string }[] = [
   { id: 'coord_ray', icon: '📏', name: 'Координатный луч', sub: 'Точки и неравенства' },
@@ -33,31 +38,39 @@ const SIM_LIST: { id: SimId; icon: string; name: string; sub: string }[] = [
   { id: 'sets', icon: '⭕', name: 'Эйлер–Венн', sub: 'Пересечение и объединение' },
   { id: 'percent_grid', icon: '💯', name: 'Проценты 10×10', sub: 'Сетка и перевод в дроби' },
   { id: 'diagrams', icon: '📊', name: 'Диаграммы', sub: 'Круговые и столбчатые' },
-  { id: 'generator', icon: '🎲', name: 'Генератор задач', sub: 'Счёт, уравнения, проценты' },
+  { id: 'generator', icon: '🎲', name: 'Генератор задач', sub: '5–6 класс: все темы' },
+  { id: 'mistakes', icon: '🔧', name: 'Работа над ошибками', sub: 'Закрой пробелы за +10 XP' },
 ];
 
-function resolveInitialSim(raw?: string): SimId {
+function resolveInitialSim(raw?: string, gen?: string): SimId {
   const valid = SIM_LIST.map((s) => s.id);
-  return raw && valid.includes(raw as SimId) ? (raw as SimId) : 'fractions_visual';
+  if (raw && valid.includes(raw as SimId)) return raw as SimId;
+  if (gen) return 'generator';
+  return 'fractions_visual';
 }
 
 interface Props {
   profile: Profile | null;
   initialSim?: string;
+  initialGen?: string;
   initialSolved?: number;
 }
 
 export default function SimulatorsLabClient({
   profile,
   initialSim,
+  initialGen,
   initialSolved = 0,
 }: Props) {
+  const locale = useLocale();
+  const dict = UI_DICT[locale];
   const [activeSim, setActiveSim] = useState<SimId>(() =>
-    resolveInitialSim(initialSim)
+    resolveInitialSim(initialSim, initialGen)
   );
   const [solved, setSolved] = useState(initialSolved);
   const [streak, setStreak] = useState(0);
   const [milestoneBanner, setMilestoneBanner] = useState('');
+  const mistakes = useMistakes();
 
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -96,8 +109,11 @@ export default function SimulatorsLabClient({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          simId: activeSim,
-          generatorId: activeSim === 'generator' ? meta?.generatorId : undefined,
+          simId: activeSim === 'mistakes' ? 'generator' : activeSim,
+          generatorId:
+            activeSim === 'generator' || activeSim === 'mistakes'
+              ? meta?.generatorId
+              : undefined,
           isCorrect,
         }),
       })
@@ -119,11 +135,9 @@ export default function SimulatorsLabClient({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
-              🎮 Лаборатория тренажёров
+              🎮 {dict.simLabTitle}
             </h1>
-            <p className="text-sm text-slate-500 mt-0.5">
-              Выбери любой тренажёр и тренируйся в своём темпе без оценок и стресса.
-            </p>
+            <p className="text-sm text-slate-500 mt-0.5">{dict.simLabSub}</p>
           </div>
 
           <div className="flex items-center gap-2.5 bg-white border border-slate-200 px-4 py-2 rounded-2xl shadow-xs text-xs sm:text-sm font-bold tabular-nums">
@@ -144,9 +158,10 @@ export default function SimulatorsLabClient({
         )}
 
         {/* Выбор симулятора */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
           {SIM_LIST.map((s) => {
             const active = activeSim === s.id;
+            const isMistakes = s.id === 'mistakes';
             return (
               <button
                 key={s.id}
@@ -155,23 +170,38 @@ export default function SimulatorsLabClient({
                   playSound('click');
                   setActiveSim(s.id);
                 }}
-                className={`text-left p-2.5 sm:p-3.5 rounded-2xl border-2 transition flex items-start gap-2 sm:gap-2.5 ${
+                className={`relative text-left p-2.5 sm:p-3.5 rounded-2xl border-2 transition flex items-start gap-2 sm:gap-2.5 ${
                   active
-                    ? 'bg-indigo-600 text-white border-indigo-700 shadow-sm'
-                    : 'bg-white text-slate-800 border-slate-200 hover:border-indigo-300'
+                    ? isMistakes
+                      ? 'bg-amber-500 text-white border-amber-600 shadow-sm'
+                      : 'bg-indigo-600 text-white border-indigo-700 shadow-sm'
+                    : isMistakes && mistakes.length > 0
+                      ? 'bg-amber-50 text-amber-950 border-amber-300 hover:border-amber-400'
+                      : 'bg-white text-slate-800 border-slate-200 hover:border-indigo-300'
                 }`}
               >
                 <span className="text-lg sm:text-xl leading-none mt-0.5 shrink-0">{s.icon}</span>
                 <div className="min-w-0">
-                  <div className="text-xs font-extrabold leading-tight sm:truncate">{s.name}</div>
+                  <div className="text-xs font-extrabold leading-tight sm:truncate">
+                    {s.name}
+                  </div>
                   <div
                     className={`text-[10px] mt-0.5 leading-snug sm:truncate ${
-                      active ? 'text-indigo-100' : 'text-slate-400'
+                      active ? 'text-white/85' : 'text-slate-400'
                     }`}
                   >
                     {s.sub}
                   </div>
                 </div>
+                {isMistakes && mistakes.length > 0 && (
+                  <span
+                    className={`absolute -top-2 -right-2 px-2 py-0.5 rounded-full text-[10px] font-black shadow-xs ${
+                      active ? 'bg-white text-amber-700' : 'bg-rose-500 text-white'
+                    }`}
+                  >
+                    {mistakes.length}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -187,8 +217,13 @@ export default function SimulatorsLabClient({
           {activeSim === 'percent_grid' && <PercentGridSim onResult={handleResult} />}
           {activeSim === 'diagrams' && <DiagramsSim onResult={handleResult} />}
           {activeSim === 'generator' && (
-            <TaskGeneratorSim initialSimType="arithmetic" onResult={handleResult} />
+            <TaskGeneratorSim
+              initialSimType="arithmetic"
+              initialGeneratorId={initialGen}
+              onResult={handleResult}
+            />
           )}
+          {activeSim === 'mistakes' && <MistakeRepairSim onResult={handleResult} />}
         </div>
       </main>
     </div>

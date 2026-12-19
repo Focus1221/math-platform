@@ -8,6 +8,14 @@ import {
   promptDialog,
   showToast,
 } from '@/lib/ui/feedbackStore';
+import {
+  buildParentWhatsAppReport,
+  calculateQuarterGrade,
+  getGradeBadgeStyle,
+  type FoQuarterEntry,
+  type QuarterCalcResult,
+} from '@/lib/ksp/quarterGrade';
+import { resolveGeneratorIdForTopic } from '@/lib/math/generators';
 
 export interface ClassroomRow {
   id: string;
@@ -38,7 +46,9 @@ export interface JournalTopic {
   quarter: number;
   title: string;
   is_assessment: boolean;
+  sim_type?: string;
   maxPoints: number;
+  foMaxPoints?: number;
 }
 
 export interface ProgressEntry {
@@ -73,6 +83,7 @@ interface Props {
   topics: JournalTopic[];
   progressList: ProgressEntry[];
   topicScores: TopicScoreEntry[];
+  foScores?: FoQuarterEntry[];
 }
 
 function getScoreBadgeClasses(
@@ -98,11 +109,12 @@ export default function JournalClient({
   topics,
   progressList,
   topicScores,
+  foScores = [],
 }: Props) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
 
-  const [tab, setTab] = useState<'matrix' | 'classes'>('matrix');
+  const [tab, setTab] = useState<'matrix' | 'quarter' | 'classes'>('matrix');
   const [classrooms, setClassrooms] = useState<ClassroomRow[]>(initialClassrooms);
   const [students, setStudents] = useState<StudentRow[]>(initialStudents);
 
@@ -165,6 +177,14 @@ export default function JournalClient({
     return map;
   }, [progressList]);
 
+  const foMap = useMemo(() => {
+    const map = new Map<string, FoQuarterEntry>();
+    for (const f of foScores) {
+      map.set(`${f.student_id}:${f.topic_id}`, f);
+    }
+    return map;
+  }, [foScores]);
+
   const { scoreMap, gradedSet, pendingSet } = useMemo(() => {
     const scores = new Map<string, number>();
     const graded = new Set<string>();
@@ -201,6 +221,36 @@ export default function JournalClient({
       })
       .sort((a, b) => a.full_name.localeCompare(b.full_name, 'ru'));
   }, [students, selectedClassId]);
+
+  const quarterTopicMeta = useMemo(
+    () =>
+      visibleTopics.map((t) => ({
+        id: t.id,
+        order_index: t.order_index,
+        title: t.title,
+        is_assessment: t.is_assessment,
+        maxPoints: t.maxPoints,
+        foMaxPoints: t.foMaxPoints || 10,
+      })),
+    [visibleTopics]
+  );
+
+  const quarterCalcMap = useMemo(() => {
+    const map = new Map<string, QuarterCalcResult>();
+    for (const st of visibleStudents) {
+      map.set(
+        st.id,
+        calculateQuarterGrade({
+          studentId: st.id,
+          topics: quarterTopicMeta,
+          foMap,
+          scoreMap,
+          gradedSet,
+        })
+      );
+    }
+    return map;
+  }, [visibleStudents, quarterTopicMeta, foMap, scoreMap, gradedSet]);
 
   // Аналитика пробелов по каждой теме текущей четверти и выборки учеников
   const topicHeatMap = useMemo(() => {
@@ -529,6 +579,138 @@ export default function JournalClient({
     }
   }
 
+  function copyParentReport(st: StudentRow) {
+    let doneTopics = 0;
+    let hwTotalScore = 0;
+    let simSolved = 0;
+    const weakTopics: string[] = [];
+
+    for (const t of visibleTopics) {
+      const key = `${st.id}:${t.id}`;
+      const p = progressMap.get(key);
+      if (p?.completed) doneTopics++;
+      simSolved += p?.sim_correct_count || 0;
+
+      const sc = scoreMap.get(key) || 0;
+      hwTotalScore += sc;
+
+      const hasGraded = gradedSet.has(key);
+      if (t.maxPoints > 0 && hasGraded && (sc / t.maxPoints) * 100 < 60) {
+        weakTopics.push(`№${t.order_index}. ${t.title} (ДЗ: ${sc}/${t.maxPoints})`);
+      } else {
+        const fo = foMap.get(key);
+        const foMax = t.foMaxPoints || 10;
+        if (fo && !fo.is_absent && (fo.total_score / foMax) * 100 < 50) {
+          weakTopics.push(`№${t.order_index}. ${t.title} (ФО: ${fo.total_score}/${foMax})`);
+        }
+      }
+    }
+
+    const calc =
+      quarterCalcMap.get(st.id) ||
+      calculateQuarterGrade({
+        studentId: st.id,
+        topics: quarterTopicMeta,
+        foMap,
+        scoreMap,
+        gradedSet,
+      });
+
+    const clsName = st.classroom_id ? classMap.get(st.classroom_id)?.name || '' : '';
+    const text = buildParentWhatsAppReport({
+      studentName: st.full_name,
+      className: clsName,
+      quarter: activeQuarter,
+      doneTopics,
+      totalTopics: visibleTopics.length,
+      hwTotalScore,
+      simSolved,
+      calc,
+      weakTopics,
+    });
+
+    navigator.clipboard
+      .writeText(text)
+      .then(() =>
+        showToast(
+          `Отчёт для родителя (${st.full_name}) скопирован — можно вставить в WhatsApp!`,
+          'success'
+        )
+      )
+      .catch(() => showToast('Не удалось скопировать отчёт', 'error'));
+  }
+
+  function copyQuarterGradesForKundelik() {
+    const lines = visibleStudents.map((st) => {
+      const calc = quarterCalcMap.get(st.id);
+      return calc?.grade !== null && calc?.grade !== undefined
+        ? String(calc.grade)
+        : '';
+    });
+    navigator.clipboard
+      .writeText(lines.join('\n'))
+      .then(() =>
+        showToast(
+          `Столбец четвертных оценок (${lines.length} уч.) скопирован для Kundelik`,
+          'success'
+        )
+      )
+      .catch(() => showToast('Не удалось скопировать оценки', 'error'));
+  }
+
+  function exportQuarterCsv() {
+    const esc = (v: string | number) => {
+      let s = String(v);
+      if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+      return `"${s.replace(/"/g, '""')}"`;
+    };
+
+    const headers = [
+      'Ученик',
+      'Класс',
+      'ФО ср. (из 10)',
+      'ФО % (25%)',
+      'Пропуски ФО',
+      'СОР баллы',
+      'СОР % (25%)',
+      'СОЧ баллы',
+      'СОЧ % (50%)',
+      'Итого %',
+      'Оценка РК',
+    ];
+
+    const rows = visibleStudents.map((st) => {
+      const calc = quarterCalcMap.get(st.id);
+      const clsName = st.classroom_id ? classMap.get(st.classroom_id)?.name || '' : '';
+      return [
+        st.full_name,
+        clsName,
+        calc?.foAvgOutOf10 ?? '',
+        calc?.foPct !== null && calc?.foPct !== undefined ? `${calc.foPct}%` : '',
+        calc?.foAbsentCount ?? 0,
+        calc && calc.sorMax > 0 ? `${calc.sorEarned}/${calc.sorMax}` : '',
+        calc?.sorPct !== null && calc?.sorPct !== undefined ? `${calc.sorPct}%` : '',
+        calc && calc.sochMax > 0 ? `${calc.sochEarned}/${calc.sochMax}` : '',
+        calc?.sochPct !== null && calc?.sochPct !== undefined ? `${calc.sochPct}%` : '',
+        calc?.finalPct !== null && calc?.finalPct !== undefined
+          ? `${Math.round(calc.finalPct)}%`
+          : '',
+        calc?.grade ?? '',
+      ]
+        .map(esc)
+        .join(';');
+    });
+
+    const csv = '\uFEFF' + [headers.map(esc).join(';'), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `quarter-rk-q${activeQuarter}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   function exportCsv() {
     const esc = (v: string | number) => {
       let s = String(v);
@@ -544,6 +726,8 @@ export default function JournalClient({
       'Пройдено тем',
       'Баллы ДЗ',
       'Решено в тренажёрах',
+      'Ср. ФО (из 10)',
+      'Итог четверти (РК)',
       ...visibleTopics.map((t) => `№${t.order_index} ${t.title}`),
     ];
 
@@ -551,29 +735,50 @@ export default function JournalClient({
       let doneCount = 0;
       let totalScore = 0;
       let totalSim = 0;
+      const calc = quarterCalcMap.get(st.id);
 
       const cells = visibleTopics.map((t) => {
         const key = `${st.id}:${t.id}`;
         const p = progressMap.get(key);
         const sc = scoreMap.get(key) || 0;
+        const fo = foMap.get(key);
         const hasGraded = gradedSet.has(key);
         const hasPending = pendingSet.has(key);
         if (p?.completed) doneCount++;
         totalScore += sc;
         totalSim += p?.sim_correct_count || 0;
 
-        if (t.maxPoints > 0 && hasPending && !hasGraded) return 'На проверке';
-        if (t.maxPoints > 0 && hasGraded) {
-          return `${sc} из ${t.maxPoints}${hasPending ? ' (часть на проверке)' : ''}`;
+        const parts: string[] = [];
+        if (fo) {
+          parts.push(
+            fo.is_absent ? 'ФО: Н' : `ФО: ${fo.total_score}/${t.foMaxPoints || 10}`
+          );
         }
-        if (p?.completed) return '✓';
-        return '';
+        if (t.maxPoints > 0 && hasPending && !hasGraded) {
+          parts.push('ДЗ: На проверке');
+        } else if (t.maxPoints > 0 && hasGraded) {
+          parts.push(
+            `ДЗ: ${sc}/${t.maxPoints}${hasPending ? ' (часть на проверке)' : ''}`
+          );
+        } else if (p?.completed && parts.length === 0) {
+          parts.push('✓');
+        }
+        return parts.join(' | ');
       });
 
       const clsName = st.classroom_id
         ? classMap.get(st.classroom_id)?.name || ''
         : '';
-      return [st.full_name, clsName, doneCount, totalScore, totalSim, ...cells]
+      return [
+        st.full_name,
+        clsName,
+        doneCount,
+        totalScore,
+        totalSim,
+        calc?.foAvgOutOf10 ?? '',
+        calc?.grade ?? '',
+        ...cells,
+      ]
         .map(esc)
         .join(';');
     });
@@ -609,6 +814,12 @@ export default function JournalClient({
               🎯 ФО по КСП
             </Link>
             <Link
+              href="/teacher/worksheets"
+              className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-violet-50 hover:bg-violet-100 text-violet-800 border border-violet-200 text-xs font-bold whitespace-nowrap transition"
+            >
+              🖨️ Карточки СОР
+            </Link>
+            <Link
               href="/teacher/submissions"
               className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold whitespace-nowrap transition"
             >
@@ -627,11 +838,11 @@ export default function JournalClient({
       <main className="max-w-[1600px] mx-auto px-4 py-6 space-y-5">
         {/* Переключатель разделов */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex p-1 bg-white rounded-xl border border-slate-200">
+          <div className="inline-flex flex-wrap p-1 bg-white rounded-xl border border-slate-200 gap-1">
             <button
               type="button"
               onClick={() => setTab('matrix')}
-              className={`px-4 py-2 rounded-lg text-xs font-bold transition ${
+              className={`px-3.5 py-2 rounded-lg text-xs font-bold transition ${
                 tab === 'matrix' ? 'bg-indigo-600 text-white' : 'text-slate-600'
               }`}
             >
@@ -639,8 +850,17 @@ export default function JournalClient({
             </button>
             <button
               type="button"
+              onClick={() => setTab('quarter')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-bold transition ${
+                tab === 'quarter' ? 'bg-emerald-600 text-white' : 'text-slate-600'
+              }`}
+            >
+              🎯 Итоги четверти (РК)
+            </button>
+            <button
+              type="button"
               onClick={() => setTab('classes')}
-              className={`px-4 py-2 rounded-lg text-xs font-bold transition ${
+              className={`px-3.5 py-2 rounded-lg text-xs font-bold transition ${
                 tab === 'classes' ? 'bg-indigo-600 text-white' : 'text-slate-600'
               }`}
             >
@@ -656,6 +876,25 @@ export default function JournalClient({
             >
               ⬇ Скачать таблицу (Excel / CSV)
             </button>
+          )}
+
+          {tab === 'quarter' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={copyQuarterGradesForKundelik}
+                className="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-extrabold transition"
+              >
+                📋 Оценки в столбец (Kundelik)
+              </button>
+              <button
+                type="button"
+                onClick={exportQuarterCsv}
+                className="btn-tactile px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 border-emerald-800 text-white text-xs font-bold shadow-xs transition"
+              >
+                ⬇ Итоги четверти (CSV)
+              </button>
+            </div>
           )}
         </div>
 
@@ -698,63 +937,63 @@ export default function JournalClient({
           </div>
         )}
 
-        {/* ВКЛАДКА 1: Сводная матрица + Тепловая карта пробелов */}
-        {tab === 'matrix' && (
+        {/* Общие фильтры класса, курса и четверти для Матрицы и Итогов четверти */}
+        {(tab === 'matrix' || tab === 'quarter') && (
           <div
-            className={`space-y-4 transition-opacity ${
+            className={`bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 transition-opacity ${
               isPending ? 'opacity-60' : 'opacity-100'
             }`}
           >
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-3">
-                <select
-                  value={selectedClassId}
-                  onChange={(e) => {
-                    setSelectedClassId(e.target.value);
-                    setFocusedTopicId(null);
-                  }}
-                  className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl"
-                >
-                  <option value="all">Все мои классы ({students.length})</option>
-                  {classrooms.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      Класс {c.name} ({c.join_code})
-                    </option>
-                  ))}
-                </select>
+            <div className="flex flex-wrap items-center gap-3">
+              <select
+                value={selectedClassId}
+                onChange={(e) => {
+                  setSelectedClassId(e.target.value);
+                  setFocusedTopicId(null);
+                }}
+                className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl"
+              >
+                <option value="all">Все мои классы ({students.length})</option>
+                {classrooms.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    Класс {c.name} ({c.join_code})
+                  </option>
+                ))}
+              </select>
 
-                <select
-                  value={activeCourseId}
-                  disabled={isPending}
-                  onChange={(e) => navigateFilter(e.target.value, activeQuarter)}
-                  className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl disabled:opacity-60"
-                >
-                  {courses.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.title}
-                    </option>
-                  ))}
-                </select>
+              <select
+                value={activeCourseId}
+                disabled={isPending}
+                onChange={(e) => navigateFilter(e.target.value, activeQuarter)}
+                className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl disabled:opacity-60"
+              >
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.title}
+                  </option>
+                ))}
+              </select>
 
-                <div className="inline-flex p-1 bg-slate-100 rounded-xl">
-                  {[1, 2, 3, 4].map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      disabled={isPending}
-                      onClick={() => navigateFilter(activeCourseId, q)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                        activeQuarter === q
-                          ? 'bg-indigo-600 text-white'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {q} четверть
-                    </button>
-                  ))}
-                </div>
+              <div className="inline-flex p-1 bg-slate-100 rounded-xl">
+                {[1, 2, 3, 4].map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => navigateFilter(activeCourseId, q)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                      activeQuarter === q
+                        ? 'bg-indigo-600 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {q} четверть
+                  </button>
+                ))}
               </div>
+            </div>
 
+            {tab === 'matrix' ? (
               <div className="flex flex-wrap items-center gap-2.5">
                 {heatmapOn && (
                   <div className="hidden xl:flex items-center gap-2 text-[11px] font-bold text-slate-500">
@@ -788,8 +1027,22 @@ export default function JournalClient({
                   {heatmapOn ? '🔥 Тепловая карта: ВКЛ' : '🔥 Тепловая карта: ВЫКЛ'}
                 </button>
               </div>
-            </div>
+            ) : (
+              <div className="text-[11px] font-bold text-slate-500 bg-emerald-50 border border-emerald-200 text-emerald-900 px-3 py-1.5 rounded-xl">
+                Формула МП РК: <strong>25% ФО</strong> + <strong>25% СОР</strong> +{' '}
+                <strong>50% СОЧ</strong> · 5 (≥85%) · 4 (≥65%) · 3 (≥40%)
+              </div>
+            )}
+          </div>
+        )}
 
+        {/* ВКЛАДКА 1: Сводная матрица + Тепловая карта пробелов */}
+        {tab === 'matrix' && (
+          <div
+            className={`space-y-4 transition-opacity ${
+              isPending ? 'opacity-60' : 'opacity-100'
+            }`}
+          >
             {/* Сводка проблемных тем для повторения перед СОР */}
             {heatmapOn && visibleStudents.length > 0 && gapTopics.length > 0 && (
               <div className="bg-white rounded-3xl border-2 border-amber-200 p-4 sm:p-5 space-y-3 animate-pop">
@@ -853,11 +1106,58 @@ export default function JournalClient({
                 </div>
 
                 {focusedStats && (
-                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
-                    <div className="font-extrabold text-slate-900">
-                      Урок №{focusedStats.topic.order_index}. {focusedStats.topic.title} — средний результат{' '}
-                      <span className="text-rose-700">{focusedStats.avgPct}%</span> (проверено{' '}
-                      {focusedStats.submittedCount} из {visibleStudents.length} уч.)
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-extrabold text-slate-900">
+                        Урок №{focusedStats.topic.order_index}. {focusedStats.topic.title} — средний результат{' '}
+                        <span className="text-rose-700">{focusedStats.avgPct}%</span> (проверено{' '}
+                        {focusedStats.submittedCount} из {visibleStudents.length} уч.)
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Link
+                          href={`/teacher/fo?topic=${focusedStats.topic.id}${
+                            selectedClassId !== 'all' ? `&classroom=${selectedClassId}` : ''
+                          }`}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold"
+                        >
+                          🎯 ФО по уроку
+                        </Link>
+                        <Link
+                          href={`/simulators?sim=generator&gen=${encodeURIComponent(
+                            resolveGeneratorIdForTopic(
+                              {
+                                order_index: focusedStats.topic.order_index,
+                                quarter: focusedStats.topic.quarter as 1 | 2 | 3 | 4,
+                                title: focusedStats.topic.title,
+                                sim_type: focusedStats.topic.sim_type || 'arithmetic',
+                              },
+                              focusedStats.topic.sim_type
+                            )
+                          )}`}
+                          className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-bold"
+                        >
+                          🎲 Открыть тренажёр
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const genId = resolveGeneratorIdForTopic(
+                              {
+                                order_index: focusedStats.topic.order_index,
+                                quarter: focusedStats.topic.quarter as 1 | 2 | 3 | 4,
+                                title: focusedStats.topic.title,
+                                sim_type: focusedStats.topic.sim_type || 'arithmetic',
+                              },
+                              focusedStats.topic.sim_type
+                            );
+                            const link = `${window.location.origin}/simulators?sim=generator&gen=${encodeURIComponent(genId)}`;
+                            copyWithToast(link, 'Ссылка на ремонтный тренажёр');
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-bold"
+                        >
+                          🔗 Ссылка ученикам
+                        </button>
+                      </div>
                     </div>
                     {focusedStats.lowStudents.length > 0 ? (
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -891,7 +1191,7 @@ export default function JournalClient({
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200">
-                      <th className="sticky left-0 z-20 bg-slate-50 px-4 py-3 font-extrabold text-slate-800 min-w-[200px] border-r border-slate-200">
+                      <th className="sticky left-0 z-20 bg-slate-50 px-4 py-3 font-extrabold text-slate-800 min-w-[220px] border-r border-slate-200">
                         Ученик
                       </th>
                       <th className="px-3 py-3 font-bold text-slate-600 text-center whitespace-nowrap">
@@ -899,6 +1199,9 @@ export default function JournalClient({
                       </th>
                       <th className="px-3 py-3 font-bold text-slate-600 text-center whitespace-nowrap">
                         ДЗ (б.)
+                      </th>
+                      <th className="px-3 py-3 font-bold text-emerald-700 text-center whitespace-nowrap">
+                        🎯 Ср. ФО
                       </th>
                       <th className="px-3 py-3 font-bold text-slate-600 text-center whitespace-nowrap border-r border-slate-200">
                         🏆 Симул.
@@ -926,7 +1229,7 @@ export default function JournalClient({
                                 ? ` · Ср. балл: ${st.avgPct}%`
                                 : ''
                             }`}
-                            className={`px-2 py-3 text-center font-bold min-w-[56px] cursor-pointer transition ${headCls}`}
+                            className={`px-2 py-3 text-center font-bold min-w-[60px] cursor-pointer transition ${headCls}`}
                           >
                             <div>№{t.order_index}</div>
                             {t.is_assessment && (
@@ -949,17 +1252,19 @@ export default function JournalClient({
                       let doneCount = 0;
                       let totalScore = 0;
                       let totalSim = 0;
+                      const calc = quarterCalcMap.get(st.id);
 
                       const topicCells = visibleTopics.map((t) => {
                         const key = `${st.id}:${t.id}`;
                         const p = progressMap.get(key);
                         const sc = scoreMap.get(key) || 0;
+                        const fo = foMap.get(key);
                         const hasGraded = gradedSet.has(key);
                         const hasPending = pendingSet.has(key);
                         if (p?.completed) doneCount++;
                         totalScore += sc;
                         totalSim += p?.sim_correct_count || 0;
-                        return { t, p, sc, hasGraded, hasPending };
+                        return { t, p, sc, fo, hasGraded, hasPending };
                       });
 
                       const clsName = st.classroom_id
@@ -969,11 +1274,23 @@ export default function JournalClient({
                       return (
                         <tr key={st.id} className="hover:bg-indigo-50/30 transition">
                           <td className="sticky left-0 z-10 bg-white px-4 py-2.5 border-r border-slate-200">
-                            <div className="font-bold text-slate-900">
-                              {st.full_name}
-                            </div>
-                            <div className="text-[10px] text-slate-400">
-                              {clsName ? `Класс ${clsName}` : ''}
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="font-bold text-slate-900 truncate">
+                                  {st.full_name}
+                                </div>
+                                <div className="text-[10px] text-slate-400">
+                                  {clsName ? `Класс ${clsName}` : ''}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => copyParentReport(st)}
+                                title="Скопировать отчёт для родителя (WhatsApp)"
+                                className="shrink-0 px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-extrabold transition"
+                              >
+                                💬
+                              </button>
                             </div>
                           </td>
                           <td className="px-3 py-2.5 text-center font-bold text-slate-700 tabular-nums">
@@ -982,17 +1299,29 @@ export default function JournalClient({
                           <td className="px-3 py-2.5 text-center font-extrabold text-indigo-700 tabular-nums">
                             {totalScore}
                           </td>
+                          <td className="px-3 py-2.5 text-center font-extrabold text-emerald-700 tabular-nums">
+                            {calc?.foAvgOutOf10 !== null && calc?.foAvgOutOf10 !== undefined
+                              ? calc.foAvgOutOf10
+                              : '—'}
+                          </td>
                           <td className="px-3 py-2.5 text-center font-bold text-emerald-700 border-r border-slate-200 tabular-nums">
                             {totalSim}
                           </td>
-                          {topicCells.map(({ t, p, sc, hasGraded, hasPending }) => {
+                          {topicCells.map(({ t, p, sc, fo, hasGraded, hasPending }) => {
                             const isFocused = focusedTopicId === t.id;
                             const showScore = t.maxPoints > 0 && (hasGraded || sc > 0);
+                            const foMax = t.foMaxPoints || 10;
                             return (
                               <td
                                 key={t.id}
                                 title={`${t.title} — ${
                                   p?.completed ? 'Пройдена' : 'Не отмечена'
+                                }${
+                                  fo
+                                    ? fo.is_absent
+                                      ? ', ФО: Отсутствовал (Н)'
+                                      : `, ФО: ${fo.total_score}/${foMax}${fo.comment ? ` («${fo.comment}»)` : ''}`
+                                    : ''
                                 }${
                                   hasPending && !hasGraded
                                     ? ', ДЗ: ждёт проверки учителя'
@@ -1008,32 +1337,50 @@ export default function JournalClient({
                                     ? `, тренажёр: ${p.sim_correct_count}`
                                     : ''
                                 }`}
-                                className={`px-1.5 py-2.5 text-center ${
+                                className={`px-1.5 py-2 text-center ${
                                   isFocused ? 'bg-indigo-50/50' : ''
                                 }`}
                               >
-                                {hasPending && !showScore ? (
-                                  <span className="inline-block px-1.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-700 font-bold text-[11px]">
-                                    ⏳
-                                  </span>
-                                ) : showScore ? (
-                                  <span
-                                    className={`inline-block px-1.5 py-0.5 rounded-md font-bold text-[11px] tabular-nums ${
-                                      hasPending
-                                        ? 'bg-sky-50 text-sky-800 border border-sky-200'
-                                        : getScoreBadgeClasses(sc, t.maxPoints, heatmapOn)
-                                    }`}
-                                  >
-                                    {sc}/{t.maxPoints}
-                                    {hasPending ? '⏳' : ''}
-                                  </span>
-                                ) : p?.completed ? (
-                                  <span className="inline-flex w-5 h-5 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 font-bold">
-                                    ✓
-                                  </span>
-                                ) : (
-                                  <span className="text-slate-300">·</span>
-                                )}
+                                <div className="flex flex-col items-center gap-0.5">
+                                  {hasPending && !showScore ? (
+                                    <span className="inline-block px-1.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-700 font-bold text-[11px]">
+                                      ⏳
+                                    </span>
+                                  ) : showScore ? (
+                                    <span
+                                      className={`inline-block px-1.5 py-0.5 rounded-md font-bold text-[11px] tabular-nums ${
+                                        hasPending
+                                          ? 'bg-sky-50 text-sky-800 border border-sky-200'
+                                          : getScoreBadgeClasses(sc, t.maxPoints, heatmapOn)
+                                      }`}
+                                    >
+                                      {sc}/{t.maxPoints}
+                                      {hasPending ? '⏳' : ''}
+                                    </span>
+                                  ) : p?.completed ? (
+                                    <span className="inline-flex w-5 h-5 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 font-bold">
+                                      ✓
+                                    </span>
+                                  ) : !fo ? (
+                                    <span className="text-slate-300">·</span>
+                                  ) : null}
+
+                                  {fo && (
+                                    <span
+                                      className={`inline-block px-1 py-0.2 rounded text-[9px] font-extrabold tabular-nums ${
+                                        fo.is_absent
+                                          ? 'bg-slate-100 text-slate-400'
+                                          : fo.total_score / foMax >= 0.8
+                                            ? 'bg-teal-100 text-teal-800'
+                                            : fo.total_score / foMax >= 0.5
+                                              ? 'bg-amber-100 text-amber-800'
+                                              : 'bg-rose-100 text-rose-700'
+                                      }`}
+                                    >
+                                      {fo.is_absent ? 'Н' : `ФО ${fo.total_score}`}
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                             );
                           })}
@@ -1050,7 +1397,7 @@ export default function JournalClient({
                           🔥 Ср. усвоение ДЗ
                         </td>
                         <td
-                          colSpan={3}
+                          colSpan={4}
                           className="px-3 py-2.5 text-center text-[11px] text-slate-500 border-r border-slate-200"
                         >
                           По проверенным
@@ -1098,6 +1445,175 @@ export default function JournalClient({
                       </tr>
                     </tfoot>
                   )}
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ВКЛАДКА 2: Итоги четверти РК (25% ФО + 25% СОР + 50% СОЧ) */}
+        {tab === 'quarter' && (
+          <div
+            className={`space-y-4 transition-opacity ${
+              isPending ? 'opacity-60' : 'opacity-100'
+            }`}
+          >
+            {visibleStudents.length === 0 ? (
+              <div className="bg-white rounded-3xl border border-slate-200 p-10 text-center text-sm text-slate-500">
+                В выбранном классе пока нет учеников.
+              </div>
+            ) : (
+              <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200">
+                      <th className="sticky left-0 z-20 bg-slate-50 px-4 py-3 font-extrabold text-slate-800 min-w-[200px] border-r border-slate-200">
+                        Ученик
+                      </th>
+                      <th className="px-3 py-3 font-bold text-teal-800 text-center whitespace-nowrap">
+                        🎯 ФО (25%)
+                      </th>
+                      <th className="px-3 py-3 font-bold text-indigo-800 text-center whitespace-nowrap">
+                        📝 СОР (25%)
+                      </th>
+                      <th className="px-3 py-3 font-bold text-violet-800 text-center whitespace-nowrap">
+                        🏆 СОЧ (50%)
+                      </th>
+                      <th className="px-3 py-3 font-extrabold text-slate-800 text-center whitespace-nowrap">
+                        Итого %
+                      </th>
+                      <th className="px-3 py-3 font-extrabold text-slate-800 text-center whitespace-nowrap">
+                        Оценка РК
+                      </th>
+                      <th className="px-3 py-3 font-bold text-slate-600 whitespace-nowrap">
+                        Прогноз / совет
+                      </th>
+                      <th className="px-3 py-3 font-bold text-slate-600 text-right whitespace-nowrap">
+                        Родителю
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {visibleStudents.map((st) => {
+                      const calc = quarterCalcMap.get(st.id)!;
+                      const clsName = st.classroom_id
+                        ? classMap.get(st.classroom_id)?.name
+                        : null;
+                      return (
+                        <tr key={st.id} className="hover:bg-emerald-50/25 transition">
+                          <td className="sticky left-0 z-10 bg-white px-4 py-3 border-r border-slate-200">
+                            <div className="font-bold text-slate-900">{st.full_name}</div>
+                            <div className="text-[10px] text-slate-400">
+                              {clsName ? `Класс ${clsName}` : ''}
+                              {calc.foAbsentCount > 0
+                                ? ` · Пропусков: ${calc.foAbsentCount}`
+                                : ''}
+                            </div>
+                          </td>
+                          <td className="px-3 py-3 text-center tabular-nums">
+                            {calc.foAvgOutOf10 !== null ? (
+                              <div>
+                                <span className="font-extrabold text-teal-700">
+                                  {calc.foAvgOutOf10} / 10
+                                </span>
+                                <div className="text-[10px] text-slate-400">
+                                  {calc.foPct}% ({calc.foLessonsCount} ур.)
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="text-slate-300">—</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-3 text-center tabular-nums">
+                            {calc.sorPct !== null ? (
+                              <div>
+                                <span className="font-extrabold text-indigo-700">
+                                  {calc.sorPct}%
+                                </span>
+                                <div className="text-[10px] text-slate-400">
+                                  {calc.sorEarned}/{calc.sorMax} б.
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="text-slate-300">—</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-3 text-center tabular-nums">
+                            {calc.sochPct !== null ? (
+                              <div>
+                                <span className="font-extrabold text-violet-700">
+                                  {calc.sochPct}%
+                                </span>
+                                <div className="text-[10px] text-slate-400">
+                                  {calc.sochEarned}/{calc.sochMax} б.
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="text-slate-400 text-[11px]">Ожидается</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-3 text-center font-extrabold text-slate-900 tabular-nums">
+                            {calc.finalPct !== null ? `${Math.round(calc.finalPct)}%` : '—'}
+                          </td>
+                          <td className="px-3 py-3 text-center">
+                            <span
+                              className={`inline-flex items-center justify-center w-8 h-8 rounded-xl border text-sm font-black tabular-nums ${getGradeBadgeStyle(
+                                calc.grade
+                              )}`}
+                            >
+                              {calc.grade ?? '—'}
+                            </span>
+                          </td>
+                          <td className="px-3 py-3 text-[11px] text-slate-600">
+                            {calc.hasSoch ? (
+                              <span className="font-bold text-emerald-700">
+                                ✓ Четверть рассчитана
+                              </span>
+                            ) : calc.needSochFor5 !== null ? (
+                              calc.needSochFor5 <= 100 ? (
+                                <span>
+                                  На <strong>«5»</strong>: СОЧ ≥{' '}
+                                  <strong className="text-emerald-700">
+                                    {Math.max(0, calc.needSochFor5)}%
+                                  </strong>
+                                  {calc.needSochFor4 !== null && calc.needSochFor4 > 0 && (
+                                    <span className="text-slate-400">
+                                      {' '}
+                                      · На «4»: ≥{Math.min(100, calc.needSochFor4)}%
+                                    </span>
+                                  )}
+                                </span>
+                              ) : calc.needSochFor4 !== null && calc.needSochFor4 <= 100 ? (
+                                <span>
+                                  На <strong>«4»</strong>: СОЧ ≥{' '}
+                                  <strong className="text-sky-700">
+                                    {Math.max(0, calc.needSochFor4)}%
+                                  </strong>
+                                </span>
+                              ) : (
+                                <span className="text-rose-600 font-bold">
+                                  Нужно подтянуть ФО и СОР
+                                </span>
+                              )
+                            ) : (
+                              <span className="text-slate-400">
+                                Добавьте оценки ФО или СОР
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => copyParentReport(st)}
+                              className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-extrabold transition whitespace-nowrap"
+                            >
+                              💬 WhatsApp
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
                 </table>
               </div>
             )}

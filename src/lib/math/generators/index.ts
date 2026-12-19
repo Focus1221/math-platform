@@ -2,6 +2,7 @@ import { QUARTER1_GENERATORS } from './quarter1';
 import { QUARTER2_GENERATORS } from './quarter2';
 import { QUARTER3_GENERATORS } from './quarter3';
 import { QUARTER4_GENERATORS } from './quarter4';
+import { GRADE6_GENERATORS } from './grade6';
 import {
   createRng,
   extractArchetype,
@@ -96,6 +97,7 @@ const RAW_GENERATORS: Record<string, GeneratorEntry> = {
   ...QUARTER2_GENERATORS,
   ...QUARTER3_GENERATORS,
   ...QUARTER4_GENERATORS,
+  ...GRADE6_GENERATORS,
 };
 
 export const ALL_GENERATORS: Record<string, GeneratorEntry> = Object.fromEntries(
@@ -154,7 +156,29 @@ export function resolveGeneratorIdForTopic(
   fallbackSimType?: string
 ): string {
   if (topic) {
+    // 0. Если в sim_type указан прямой id генератора (например, g6_ratios)
+    if (topic.sim_type && ALL_GENERATORS[topic.sim_type]) {
+      return topic.sim_type;
+    }
+
     const title = topic.title.toLowerCase();
+
+    // 0.5. Темы 6 класса по ключевым словам
+    if (title.includes('пропорц')) return 'g6_ratios';
+    if (title.includes('масштаб')) return 'g6_scale_circle';
+    if (title.includes('модуль')) return 'g6_rational_intro';
+    if (title.includes('рациональн')) {
+      if (title.includes('умножен') || title.includes('делен')) return 'g6_rational_mul_div';
+      if (title.includes('сложен') || title.includes('вычитан')) return 'g6_rational_add_sub';
+      return 'g6_rational_intro';
+    }
+    if (title.includes('подобн') && title.includes('слагаем')) return 'g6_algebra_expr';
+    if (title.includes('неравенств')) return 'g6_inequalities';
+    if (title.includes('координатн') && title.includes('плоскост')) return 'g6_coord_plane';
+    if (title.includes('линейн') && title.includes('функц')) return 'g6_linear_func';
+    if (title.includes('систем') && title.includes('уравнен')) return 'g6_systems';
+    if (title.includes('линейн') && title.includes('уравнен')) return 'g6_linear_eq';
+    if (title.includes('медиан') || title.includes('размах')) return 'g6_statistics';
 
     // 1. Для 2-й четверти сначала матчим название (чтобы q2_reciprocal и смешанные всегда попадали точно)
     if (topic.quarter === 2) {

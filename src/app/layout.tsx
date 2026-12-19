@@ -10,6 +10,7 @@ import 'katex/dist/katex.min.css';
 import './globals.css';
 import ThemeBackdrop from '@/components/layout/ThemeBackdrop';
 import PwaRegister from '@/components/layout/PwaRegister';
+import OfflineBanner from '@/components/layout/OfflineBanner';
 import MathKeyboardDock from '@/components/ui/MathKeyboardDock';
 import FeedbackHost from '@/components/ui/FeedbackHost';
 
@@ -97,6 +98,7 @@ export default function RootLayout({
       </head>
       <body className="antialiased min-h-screen overflow-x-clip">
         <ThemeBackdrop />
+        <OfflineBanner />
         <div className="relative z-10 min-h-screen">{children}</div>
         <MathKeyboardDock />
         <FeedbackHost />

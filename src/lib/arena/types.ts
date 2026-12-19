@@ -1,6 +1,6 @@
 import type { TaskDifficulty } from '@/lib/math/generators';
 
-export type ArenaMode = 'boss' | 'battle';
+export type ArenaMode = 'boss' | 'battle' | 'teams';
 export type ArenaPhase = 'lobby' | 'playing' | 'finished';
 export type ArenaDifficultyMode = 'adaptive' | TaskDifficulty;
 export type ArenaFormatMode = 'mix' | 'blitz' | 'classic';
@@ -10,6 +10,57 @@ export type ArenaCardFormat =
   | 'true_false'
   | 'numeric_duel'
   | 'exact_input';
+
+export interface ArenaTeamDef {
+  id: number;
+  name: string;
+  emoji: string;
+  barCls: string;
+  badgeCls: string;
+  cardCls: string;
+}
+
+export const ARENA_TEAMS: ArenaTeamDef[] = [
+  {
+    id: 1,
+    name: 'Команда 1 · Волна',
+    emoji: '💧',
+    barCls: 'from-sky-500 to-blue-600',
+    badgeCls: 'bg-sky-100 text-sky-800 border-sky-300',
+    cardCls: 'border-sky-300 bg-sky-50/70',
+  },
+  {
+    id: 2,
+    name: 'Команда 2 · Лес',
+    emoji: '🌿',
+    barCls: 'from-emerald-500 to-teal-600',
+    badgeCls: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+    cardCls: 'border-emerald-300 bg-emerald-50/70',
+  },
+  {
+    id: 3,
+    name: 'Команда 3 · Пламя',
+    emoji: '🔥',
+    barCls: 'from-amber-500 to-orange-600',
+    badgeCls: 'bg-amber-100 text-amber-900 border-amber-300',
+    cardCls: 'border-amber-300 bg-amber-50/70',
+  },
+  {
+    id: 4,
+    name: 'Команда 4 · Молния',
+    emoji: '⚡',
+    barCls: 'from-violet-500 to-fuchsia-600',
+    badgeCls: 'bg-violet-100 text-violet-800 border-violet-300',
+    cardCls: 'border-violet-300 bg-violet-50/70',
+  },
+];
+
+export interface ArenaMistakeStat {
+  key: string;
+  prompt: string;
+  answer: string;
+  missCount: number;
+}
 
 export interface ArenaBossDef {
   id: string;
@@ -87,6 +138,7 @@ export interface ArenaPlayer {
   id: string;
   name: string;
   avatar: string;
+  teamId?: number;
   score: number;
   damage: number;
   solved: number;
@@ -110,6 +162,7 @@ export interface ArenaRoomState {
   code: string;
   hostToken?: string;
   mode: ArenaMode;
+  teamCount?: 2 | 3 | 4;
   phase: ArenaPhase;
   generatorId: string;
   generatorIds: string[];
@@ -151,6 +204,8 @@ export interface PlayerMissPayload {
   avatar: string;
   penaltyPoints: number;
   bossHeal: number;
+  prompt?: string;
+  correctAnswer?: string;
 }
 
 export function generateArenaCode(): string {

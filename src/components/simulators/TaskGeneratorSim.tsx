@@ -14,10 +14,12 @@ import {
   type GeneratedTask,
   type TaskDifficulty,
 } from '@/lib/math/generators';
+import { recordMistake } from '@/lib/mistakes/mistakeStore';
 import type { Topic } from '@/types/db';
 
 interface Props {
   initialSimType?: string;
+  initialGeneratorId?: string;
   topic?: Topic | null;
   onResult: (isCorrect: boolean, meta?: { generatorId: string }) => void;
 }
@@ -56,11 +58,15 @@ function getDeterministicSeed(genId: string, diff: TaskDifficulty): number {
 
 export default function TaskGeneratorSim({
   initialSimType = 'arithmetic',
+  initialGeneratorId,
   topic = null,
   onResult,
 }: Props) {
-  const topicKey = `${topic?.id || ''}:${initialSimType}`;
-  const resolvedInitialId = resolveGeneratorIdForTopic(topic, initialSimType);
+  const topicKey = `${topic?.id || ''}:${initialSimType}:${initialGeneratorId || ''}`;
+  const resolvedInitialId =
+    initialGeneratorId && ALL_GENERATORS[initialGeneratorId]
+      ? initialGeneratorId
+      : resolveGeneratorIdForTopic(topic, initialSimType);
 
   const [prevTopicKey, setPrevTopicKey] = useState<string>(topicKey);
   const [generatorId, setGeneratorId] = useState<string>(resolvedInitialId);
@@ -171,9 +177,19 @@ export default function TaskGeneratorSim({
     } else {
       setLevelStreak(0);
       setShowHint(true);
+      recordMistake({
+        generatorId,
+        difficulty,
+        topicTitle:
+          ALL_GENERATORS[generatorId]?.title || topic?.title || 'Тренажёр',
+        prompt: task.prompt,
+        answer: task.answer,
+        hint: task.hint,
+        steps: task.steps,
+      });
       setFeedback({
         ok: false,
-        text: '✗ Пока неверно. Посмотри подсказку или открой пошаговый разбор!',
+        text: '✗ Пока неверно. Задача добавлена в «Работу над ошибками» — посмотри подсказку или разбор!',
       });
     }
   }
@@ -202,15 +218,24 @@ export default function TaskGeneratorSim({
     loadNextTask(generatorId, nextDiff, true);
   }
 
+  const currentEntry = ALL_GENERATORS[generatorId] || ALL_GENERATORS.q1_properties;
+  const activeGrade = currentEntry.gradeNumber ?? 5;
+
   const groupedGenerators = useMemo(() => {
     const groups: Record<number, typeof GENERATOR_LIST> = { 1: [], 2: [], 3: [], 4: [] };
     for (const item of GENERATOR_LIST) {
+      if ((item.gradeNumber ?? 5) !== activeGrade) continue;
       groups[item.quarter].push(item);
     }
     return groups;
-  }, []);
+  }, [activeGrade]);
 
-  const currentEntry = ALL_GENERATORS[generatorId] || ALL_GENERATORS.q1_properties;
+  function handleSwitchGrade(nextGrade: 5 | 6) {
+    if (nextGrade === activeGrade) return;
+    const first = GENERATOR_LIST.find((g) => (g.gradeNumber ?? 5) === nextGrade);
+    if (first) handleSwitchGenerator(first.id);
+  }
+
   const nextDifficulty = NEXT_DIFF[difficulty];
   const nextDiffMeta = nextDifficulty
     ? DIFF_META.find((d) => d.id === nextDifficulty)
@@ -218,25 +243,44 @@ export default function TaskGeneratorSim({
 
   return (
     <div className="max-w-2xl mx-auto space-y-4">
-      {/* Верхняя панель: выбор генератора темы и 3 уровня сложности */}
+      {/* Верхняя панель: класс (5/6), выбор генератора темы и 3 уровня сложности */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <select
-          value={generatorId}
-          onChange={(e) => handleSwitchGenerator(e.target.value)}
-          className="flex-1 min-w-0 px-3 py-2 text-xs font-bold bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500"
-        >
-          {([1, 2, 3, 4] as const).map((q) =>
-            groupedGenerators[q].length > 0 ? (
-              <optgroup key={q} label={`${q} четверть`}>
-                {groupedGenerators[q].map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    {entry.title}
-                  </option>
-                ))}
-              </optgroup>
-            ) : null
-          )}
-        </select>
+        <div className="flex items-center gap-2 flex-1 min-w-0">
+          <div className="inline-flex p-0.5 bg-white rounded-xl border border-slate-200 shrink-0">
+            {([5, 6] as const).map((gr) => (
+              <button
+                key={gr}
+                type="button"
+                onClick={() => handleSwitchGrade(gr)}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold transition ${
+                  activeGrade === gr
+                    ? 'bg-indigo-600 text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {gr} кл.
+              </button>
+            ))}
+          </div>
+
+          <select
+            value={generatorId}
+            onChange={(e) => handleSwitchGenerator(e.target.value)}
+            className="flex-1 min-w-0 px-3 py-2 text-xs font-bold bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500"
+          >
+            {([1, 2, 3, 4] as const).map((q) =>
+              groupedGenerators[q].length > 0 ? (
+                <optgroup key={q} label={`${activeGrade} класс · ${q} четверть`}>
+                  {groupedGenerators[q].map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.title}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null
+            )}
+          </select>
+        </div>
 
         <div className="inline-flex p-1 bg-white rounded-xl border border-slate-200 shrink-0">
           {DIFF_META.map((d) => (

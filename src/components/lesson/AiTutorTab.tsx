@@ -1,13 +1,16 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import MathMarkdown from './MathMarkdown';
+import { compressImageFile } from '@/lib/media/compressImage';
+import { playSound } from '@/lib/audio/sound';
 import type { Profile, Topic } from '@/types/db';
 
 type TutorMode = 'socratic' | 'error' | 'analog' | 'visual';
 
 interface ChatMessage {
   id: string;
+  role: 'student' | 'tutor';
   modeLabel: string;
   text: string;
   time: string;
@@ -16,6 +19,8 @@ interface ChatMessage {
 interface Props {
   topic: Topic;
   profile: Profile | null;
+  initialProblem?: string;
+  initialAttempt?: string;
   onGoToTheory: () => void;
   onClose?: () => void;
 }
@@ -27,24 +32,64 @@ const MODES: { mode: TutorMode; icon: string; label: string; sub: string }[] = [
   { mode: 'visual', icon: '🎨', label: 'Объясни нагляднее', sub: 'Образный пример' },
 ];
 
+async function fileToBase64(file: File): Promise<{ base64: string; mime: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const comma = dataUrl.indexOf(',');
+      if (comma < 0) {
+        reject(new Error('Не удалось прочитать фото'));
+        return;
+      }
+      const header = dataUrl.slice(0, comma);
+      const mimeMatch = header.match(/data:([^;]+);base64/);
+      resolve({
+        base64: dataUrl.slice(comma + 1),
+        mime: mimeMatch?.[1] || file.type || 'image/jpeg',
+      });
+    };
+    reader.onerror = () => reject(new Error('Ошибка чтения файла'));
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function AiTutorTab({
   topic,
   profile,
+  initialProblem = '',
+  initialAttempt = '',
   onGoToTheory,
   onClose,
 }: Props) {
-  const [problem, setProblem] = useState('');
-  const [attempt, setAttempt] = useState('');
+  const syncKey = `${topic.id}:${initialProblem}:${initialAttempt}`;
+  const [prevSyncKey, setPrevSyncKey] = useState(syncKey);
+  const [problem, setProblem] = useState(initialProblem);
+  const [attempt, setAttempt] = useState(initialAttempt);
+  const [followUp, setFollowUp] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [errorText, setErrorText] = useState('');
 
-  useEffect(() => {
-    setProblem('');
-    setAttempt('');
+  // Фото черновика из тетради (Gemini Vision)
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const [photoPayload, setPhotoPayload] = useState<{
+    base64: string;
+    mime: string;
+    name: string;
+  } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  if (prevSyncKey !== syncKey) {
+    setPrevSyncKey(syncKey);
+    setProblem(initialProblem);
+    setAttempt(initialAttempt);
+    setFollowUp('');
     setMessages([]);
     setErrorText('');
-  }, [topic.id]);
+    setPhotoPreview(null);
+    setPhotoPayload(null);
+  }
 
   // Блокировка на СОР и СОЧ
   if (topic.is_assessment) {
@@ -75,12 +120,61 @@ export default function AiTutorTab({
     );
   }
 
-  const ready = problem.trim().length >= 3 && attempt.trim().length >= 3 && !loading;
+  const ready =
+    problem.trim().length >= 3 &&
+    (attempt.trim().length >= 3 || Boolean(photoPayload)) &&
+    !loading;
 
-  async function askTutor(mode: TutorMode) {
+  async function handlePhotoSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const rawFile = e.target.files?.[0];
+    if (!rawFile) return;
+    setErrorText('');
+    try {
+      const compressed = await compressImageFile(rawFile, 1400, 0.8);
+      const { base64, mime } = await fileToBase64(compressed);
+      setPhotoPayload({ base64, mime, name: rawFile.name });
+      setPhotoPreview(`data:${mime};base64,${base64}`);
+      playSound('click');
+    } catch {
+      setErrorText('Не удалось обработать фото черновика. Попробуй JPG или PNG.');
+    }
+  }
+
+  function clearPhoto() {
+    setPhotoPayload(null);
+    setPhotoPreview(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  }
+
+  async function sendToTutor(opts: { mode: TutorMode; followUpText?: string }) {
     if (!profile) {
       setErrorText('Сначала войди в аккаунт, чтобы задать вопрос ИИ-тьютору.');
       return;
+    }
+
+    const now = new Date().toLocaleTimeString('ru-RU', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    const trimmedFollowUp = opts.followUpText?.trim() || '';
+    const historyToSend = messages.slice(-6).map((m) => ({
+      role: m.role,
+      text: m.text,
+    }));
+
+    if (trimmedFollowUp) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `st-${Date.now()}`,
+          role: 'student',
+          modeLabel: 'Мой шаг',
+          text: trimmedFollowUp,
+          time: now,
+        },
+      ]);
+      setFollowUp('');
     }
 
     setLoading(true);
@@ -93,7 +187,11 @@ export default function AiTutorTab({
           topicId: topic.id,
           problem,
           attempt,
-          mode,
+          mode: opts.mode,
+          followUp: trimmedFollowUp || undefined,
+          history: historyToSend,
+          photoBase64: photoPayload?.base64,
+          photoMimeType: photoPayload?.mime,
         }),
       });
       const data = await res.json();
@@ -103,18 +201,19 @@ export default function AiTutorTab({
         return;
       }
 
-      const now = new Date().toLocaleTimeString('ru-RU', {
-        hour: '2-digit',
-        minute: '2-digit',
-      });
+      playSound('success');
       setMessages((prev) => [
+        ...prev,
         {
-          id: String(Date.now()),
+          id: `tu-${Date.now()}`,
+          role: 'tutor',
           modeLabel: data.modeLabel,
           text: data.reply,
-          time: now,
+          time: new Date().toLocaleTimeString('ru-RU', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
         },
-        ...prev,
       ]);
     } catch {
       setErrorText('Сетевая ошибка. Проверь интернет-соединение.');
@@ -135,7 +234,7 @@ export default function AiTutorTab({
               ИИ-Тьютор «Сократ»
             </h3>
             <p className="text-xs text-slate-500">
-              Сначала твоя самостоятельная попытка → затем помощь без готового ответа.
+              Сначала твоя попытка (текстом или фото тетради) → затем диалог без готового ответа.
             </p>
           </div>
         </div>
@@ -182,34 +281,77 @@ export default function AiTutorTab({
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-            <span className="w-5 h-5 rounded-full bg-emerald-600 text-white inline-flex items-center justify-center text-[10px]">
-              2
-            </span>
-            Моя самостоятельная попытка <span className="text-rose-500">*</span>
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+              <span className="w-5 h-5 rounded-full bg-emerald-600 text-white inline-flex items-center justify-center text-[10px]">
+                2
+              </span>
+              Моя попытка <span className="text-rose-500">*</span>
+            </label>
+            <label className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-extrabold transition">
+              <span>📷</span>
+              <span>{photoPayload ? 'Заменить фото' : 'Фото тетради'}</span>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handlePhotoSelected}
+                className="hidden"
+              />
+            </label>
+          </div>
+
           <textarea
-            rows={4}
+            rows={photoPreview ? 2 : 4}
             value={attempt}
             onChange={(e) => setAttempt(e.target.value)}
-            placeholder="Напиши, как ты пробовал(а) решить задачу — даже если не уверен(а) в ответе!"
+            placeholder="Напиши, как ты пробовал(а) решить задачу, или прикрепи фото черновика..."
             className="w-full p-3.5 text-sm bg-slate-50 border border-slate-200 rounded-2xl focus:outline-none focus:border-emerald-500"
           />
+
+          {photoPreview && (
+            <div className="flex items-center justify-between gap-2 p-2 rounded-2xl bg-emerald-50/70 border border-emerald-200">
+              <div className="flex items-center gap-2 min-w-0">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={photoPreview}
+                  alt="Фото черновика"
+                  className="w-12 h-12 rounded-xl object-cover border border-emerald-300 shrink-0"
+                />
+                <div className="min-w-0 text-xs">
+                  <div className="font-extrabold text-emerald-900 truncate">
+                    📷 Черновик прикреплён
+                  </div>
+                  <div className="text-[10px] text-emerald-700">
+                    Сократ разберёт твоё рукописное решение
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={clearPhoto}
+                className="px-2 py-1 rounded-lg bg-white text-rose-600 text-xs font-bold border border-rose-200 shrink-0"
+              >
+                ✕
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-bold text-slate-600 uppercase tracking-wider">
-            Выбери одну функцию помощника:
+            Выбери режим помощи:
           </span>
           {!ready && !loading ? (
             <span className="text-xs font-semibold text-amber-600">
-              🔒 Заполни условие и свою попытку решения, чтобы открыть кнопки
+              🔒 Заполни условие и попытку (или прикрепи фото тетради)
             </span>
           ) : (
             <span className="text-xs font-semibold text-emerald-600">
-              🔓 Помощник готов к работе
+              🔓 Сократ готов помочь
             </span>
           )}
         </div>
@@ -220,7 +362,7 @@ export default function AiTutorTab({
               key={m.mode}
               type="button"
               disabled={!ready}
-              onClick={() => askTutor(m.mode)}
+              onClick={() => sendToTutor({ mode: m.mode })}
               className={`p-3.5 rounded-2xl border text-left transition flex items-start gap-2.5 ${
                 ready
                   ? 'bg-white border-indigo-200 hover:border-indigo-500 hover:bg-indigo-50/60 shadow-xs cursor-pointer'
@@ -248,35 +390,65 @@ export default function AiTutorTab({
       {loading && (
         <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center gap-3 text-indigo-800 text-sm font-semibold">
           <span className="inline-block w-5 h-5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin" />
-          Тьютор «Сократ» изучает твою попытку и готовит подсказку...
+          <span>Сократ изучает твоё решение и готовит подсказку...</span>
         </div>
       )}
 
+      {/* Диалог с Сократом */}
       {messages.length > 0 && (
         <div className="space-y-3 pt-2 border-t border-slate-100">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-500 uppercase">Диалог с тьютором</span>
-            <button
-              type="button"
-              onClick={() => setMessages([])}
-              className="text-xs font-semibold text-slate-400 hover:text-rose-600"
-            >
-              Очистить
-            </button>
+          <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
+            {messages.map((msg) => (
+              <div
+                key={msg.id}
+                className={`p-4 rounded-2xl border space-y-1.5 animate-pop ${
+                  msg.role === 'student'
+                    ? 'bg-emerald-50/70 border-emerald-200 ml-6'
+                    : 'bg-indigo-50/50 border-indigo-200 mr-4'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold">
+                  <span
+                    className={
+                      msg.role === 'student' ? 'text-emerald-800' : 'text-indigo-700'
+                    }
+                  >
+                    {msg.role === 'student' ? '🎓 Ты' : `🦉 Сократ · ${msg.modeLabel}`}
+                  </span>
+                  <span className="text-slate-400 font-semibold">{msg.time}</span>
+                </div>
+                <div className="text-sm text-slate-800">
+                  <MathMarkdown content={msg.text} />
+                </div>
+              </div>
+            ))}
           </div>
 
-          {messages.map((m) => (
-            <div
-              key={m.id}
-              className="p-4 rounded-2xl bg-gradient-to-br from-indigo-50/70 to-white border border-indigo-100 space-y-2"
+          {/* Продолжение диалога (многошаговое рассуждение) */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!followUp.trim() || loading) return;
+              void sendToTutor({ mode: 'socratic', followUpText: followUp });
+            }}
+            className="flex gap-2"
+          >
+            <input
+              type="text"
+              value={followUp}
+              onChange={(e) => setFollowUp(e.target.value)}
+              disabled={loading}
+              placeholder="Ответь Сократу: напиши свой следующий шаг..."
+              className="flex-1 px-4 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-2xl focus:outline-none focus:border-indigo-500"
+            />
+            <button
+              type="submit"
+              disabled={loading || !followUp.trim()}
+              className="btn-tactile px-5 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 disabled:opacity-50 text-white text-xs sm:text-sm font-extrabold shrink-0"
             >
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-indigo-700">🦉 Сократ · {m.modeLabel}</span>
-                <span className="text-slate-400">{m.time}</span>
-              </div>
-              <MathMarkdown content={m.text} />
-            </div>
-          ))}
+              Ответить →
+            </button>
+          </form>
         </div>
       )}
     </div>
