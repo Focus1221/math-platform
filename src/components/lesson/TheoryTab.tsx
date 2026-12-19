@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { createClient } from '@/lib/supabase/client';
 import { playSound } from '@/lib/audio/sound';
@@ -97,6 +97,15 @@ function buildMaterialStoragePath(topicId: string, fileName: string): string {
   return `${topicId}/${Date.now()}.${safeExt}`;
 }
 
+function subscribeNoop(): () => void {
+  return () => {};
+}
+
+function readHasLiveParam(): boolean {
+  if (typeof window === 'undefined') return false;
+  return Boolean(new URLSearchParams(window.location.search).get('live'));
+}
+
 export default function TheoryTab({
   topic,
   materials,
@@ -112,12 +121,19 @@ export default function TheoryTab({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const hasLiveScenes = Boolean(detectScenePack(topic));
+  const customSlidesCount = Array.isArray(topic.slides) ? topic.slides.length : 0;
+  const hasCustomSlides = customSlidesCount > 0;
+  const hasLiveParam = useSyncExternalStore(
+    subscribeNoop,
+    readHasLiveParam,
+    () => false
+  );
+
   const [prevTopicId, setPrevTopicId] = useState(topic.id);
   const [prevTheoryMd, setPrevTheoryMd] = useState(topic.theory_md);
-  const [showTextNotes, setShowTextNotes] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    return Boolean(new URLSearchParams(window.location.search).get('live'));
-  });
+  const [prevSlidesCount, setPrevSlidesCount] = useState(customSlidesCount);
+  const [showTextNotes, setShowTextNotes] = useState<boolean>(hasCustomSlides);
+  const [userToggledView, setUserToggledView] = useState(false);
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(topic.theory_md || '');
@@ -136,12 +152,18 @@ export default function TheoryTab({
     url: string;
   } | null>(null);
 
-  if (prevTopicId !== topic.id || prevTheoryMd !== topic.theory_md) {
+  if (
+    prevTopicId !== topic.id ||
+    prevTheoryMd !== topic.theory_md ||
+    prevSlidesCount !== customSlidesCount
+  ) {
     setPrevTopicId(topic.id);
     setPrevTheoryMd(topic.theory_md);
+    setPrevSlidesCount(customSlidesCount);
     setDraft(topic.theory_md || '');
     setEditing(false);
-    setShowTextNotes(false);
+    setShowTextNotes(hasCustomSlides);
+    setUserToggledView(false);
   }
 
   const visibleMaterials = materials.filter((m) => m.kind !== 'iframe_game');
@@ -263,28 +285,32 @@ export default function TheoryTab({
   }
 
   const hideEmptyMaterials = !canEdit && visibleMaterials.length === 0;
+  const activeShowSlides = userToggledView
+    ? showTextNotes
+    : showTextNotes || hasLiveParam;
   const showingLiveScene =
-    hasLiveScenes && !canEdit && !boardMode && !showTextNotes;
+    hasLiveScenes && !canEdit && !boardMode && !activeShowSlides;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-      {/* Основная колонка: Живой разбор или слайды/шпаргалка */}
+      {/* Основная колонка: Живой разбор или слайды/конспект */}
       <div
         className={`${
           hideEmptyMaterials ? 'lg:col-span-3' : 'lg:col-span-2'
         } space-y-3`}
       >
         {hasLiveScenes && !canEdit && !boardMode && (
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="inline-flex p-1 rounded-2xl bg-white border border-slate-200 shadow-2xs">
               <button
                 type="button"
                 onClick={() => {
                   playSound('click');
+                  setUserToggledView(true);
                   setShowTextNotes(false);
                 }}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition ${
-                  !showTextNotes
+                  !activeShowSlides
                     ? 'bg-indigo-600 text-white shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
@@ -295,15 +321,18 @@ export default function TheoryTab({
                 type="button"
                 onClick={() => {
                   playSound('click');
+                  setUserToggledView(true);
                   setShowTextNotes(true);
                 }}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition ${
-                  showTextNotes
+                  activeShowSlides
                     ? 'bg-indigo-600 text-white shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                📄 Шпаргалка
+                {hasCustomSlides
+                  ? `🎬 Слайды урока (${customSlidesCount})`
+                  : '📄 Конспект и слайды'}
               </button>
             </div>
           </div>
@@ -321,7 +350,9 @@ export default function TheoryTab({
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
                 {hasLiveScenes && !canEdit && !boardMode
-                  ? '📄 Шпаргалка и слайды'
+                  ? hasCustomSlides
+                    ? `🎬 Слайды урока (${customSlidesCount})`
+                    : '📄 Конспект и слайды'
                   : '📘 Урок и слайды'}
               </h3>
               {canEdit && (

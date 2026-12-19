@@ -41,10 +41,10 @@ const Q1_ORDER_MAP: Record<number, string> = {
 const Q2_ORDER_MAP: Record<number, string> = {
   21: 'q2_common_compare',
   22: 'q2_add_sub_frac',
-  23: 'q2_add_mixed',
+  23: 'q2_add_sub_frac',
   24: 'q2_sub_mixed',
-  25: 'q2_mul_frac',
-  26: 'q2_reciprocal',
+  25: 'q2_mixed_add_sub',
+  26: 'q2_mul_and_recip',
   27: 'q2_div_frac',
   28: 'q2_soch',
 };
@@ -126,12 +126,24 @@ export function getGeneratorTopicMeta(
 
 function resolveQ2ByTitle(title: string): string | null {
   if (title.includes('соч')) return 'q2_soch';
-  if (title.includes('взаимно обратн')) return 'q2_reciprocal';
   if (title.includes('делен') && (title.includes('дроб') || title.includes('смешан'))) {
     return 'q2_div_frac';
   }
+  // Урок 26 объединяет умножение дробей/смешанных и взаимно обратные числа
+  if (title.includes('умножен') && title.includes('взаимно обратн')) {
+    return 'q2_mul_and_recip';
+  }
+  if (title.includes('взаимно обратн')) return 'q2_reciprocal';
   if (title.includes('умножен') && (title.includes('дроб') || title.includes('смешан'))) {
     return 'q2_mul_frac';
+  }
+  // Урок 25 объединяет и сложение, и вычитание смешанных чисел
+  if (
+    title.includes('сложен') &&
+    title.includes('вычитан') &&
+    title.includes('смешан')
+  ) {
+    return 'q2_mixed_add_sub';
   }
   if (title.includes('вычитан') && (title.includes('смешан') || title.includes('натуральн'))) {
     return 'q2_sub_mixed';

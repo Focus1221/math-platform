@@ -921,6 +921,20 @@ function genDivFrac(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
 }
 
 /* ============================================================================
+   25 (микс). Сложение и вычитание смешанных чисел (чередование 23 + 24)
+   ============================================================================ */
+function genMixedAddSub(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
+  return rng.int(0, 1) === 0 ? genAddMixed(diff, rng) : genSubMixed(diff, rng);
+}
+
+/* ============================================================================
+   26 (микс). Умножение дробей/смешанных и взаимно обратные числа
+   ============================================================================ */
+function genMulAndRecip(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
+  return rng.int(0, 2) !== 0 ? genMulFrac(diff, rng) : genReciprocal(diff, rng);
+}
+
+/* ============================================================================
    28. СОЧ за 2 четверть (микс тем 21–27)
    ============================================================================ */
 function genQ2Soch(diff: TaskDifficulty, rng: MathRng): GeneratedTask {
@@ -941,48 +955,70 @@ export const QUARTER2_GENERATORS: Record<string, GeneratorEntry> = {
     id: 'q2_common_compare',
     title: '21. Общий знаменатель и сравнение дробей',
     quarter: 2,
+    orderIndex: 21,
     generate: genCommonCompare,
   },
   q2_add_sub_frac: {
     id: 'q2_add_sub_frac',
-    title: '22. Сложение и вычитание дробей',
+    title: '22–23. Сложение и вычитание дробей',
     quarter: 2,
+    orderIndex: 22,
     generate: genAddSubFrac,
-  },
-  q2_add_mixed: {
-    id: 'q2_add_mixed',
-    title: '23. Сложение смешанных чисел',
-    quarter: 2,
-    generate: genAddMixed,
   },
   q2_sub_mixed: {
     id: 'q2_sub_mixed',
-    title: '24. Вычитание смешанных чисел',
+    title: '24. Вычитание дроби из натурального и смешанных чисел',
     quarter: 2,
+    orderIndex: 24,
     generate: genSubMixed,
+  },
+  q2_mixed_add_sub: {
+    id: 'q2_mixed_add_sub',
+    title: '25. Сложение и вычитание смешанных чисел',
+    quarter: 2,
+    orderIndex: 25,
+    generate: genMixedAddSub,
+  },
+  q2_add_mixed: {
+    id: 'q2_add_mixed',
+    title: '25а. Сложение смешанных чисел',
+    quarter: 2,
+    orderIndex: 25,
+    generate: genAddMixed,
+  },
+  q2_mul_and_recip: {
+    id: 'q2_mul_and_recip',
+    title: '26. Умножение дробей и взаимно обратные числа',
+    quarter: 2,
+    orderIndex: 26,
+    generate: genMulAndRecip,
   },
   q2_mul_frac: {
     id: 'q2_mul_frac',
-    title: '25. Умножение дробей и смешанных чисел',
+    title: '26а. Умножение дробей и смешанных чисел',
     quarter: 2,
+    orderIndex: 26,
     generate: genMulFrac,
   },
   q2_reciprocal: {
     id: 'q2_reciprocal',
-    title: '26. Взаимно обратные числа',
+    title: '26б. Взаимно обратные числа',
     quarter: 2,
+    orderIndex: 26,
     generate: genReciprocal,
   },
   q2_div_frac: {
     id: 'q2_div_frac',
     title: '27. Деление дробей и смешанных чисел',
     quarter: 2,
+    orderIndex: 27,
     generate: genDivFrac,
   },
   q2_soch: {
     id: 'q2_soch',
     title: '28. Микс 2-й четверти (СОЧ)',
     quarter: 2,
+    orderIndex: 28,
     generate: genQ2Soch,
   },
 };

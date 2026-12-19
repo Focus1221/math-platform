@@ -995,10 +995,16 @@ await teacherPage.getByText('✓ Оценено:').waitFor({ timeout: 10000 });
         const afterData = await mainCanvas.evaluate((c) => c.toDataURL());
         assert(beforeData !== afterData, 'Штрих не отрисовался на основном Canvas');
 
-        const storedRaw = await teacherPage.evaluate(
-          (tid) => window.localStorage.getItem(`mathhub_board_v3_${tid}`),
-          regularTopicId
-        );
+        const storedRaw = await teacherPage.evaluate((tid) => {
+          const suffix = `_${tid}`;
+          for (let i = 0; i < window.localStorage.length; i++) {
+            const key = window.localStorage.key(i);
+            if (key && key.startsWith('mathhub_board_v3_') && key.endsWith(suffix)) {
+              return window.localStorage.getItem(key);
+            }
+          }
+          return null;
+        }, regularTopicId);
         const stored = storedRaw ? JSON.parse(storedRaw) : null;
         assert(
           stored?.pages?.[0]?.elements?.length >= 1,

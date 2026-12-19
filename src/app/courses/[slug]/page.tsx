@@ -2,8 +2,34 @@ import { Suspense } from 'react';
 import { connection } from 'next/server';
 import { notFound } from 'next/navigation';
 import { createServerSupabase } from '@/lib/supabase/server';
+import { createAdminSupabase } from '@/lib/supabase/admin';
 import CourseWorkspace from '@/components/lesson/CourseWorkspace';
 import type { ClassScheduleItem, Course, Profile, Topic } from '@/types/db';
+
+const PAGE_SIZE = 1000;
+
+async function fetchHwTopicIds(topicIds: string[]): Promise<string[]> {
+  if (topicIds.length === 0) return [];
+  const admin = createAdminSupabase();
+  const found = new Set<string>();
+  let from = 0;
+
+  while (true) {
+    const { data } = await admin
+      .from('homework_tasks')
+      .select('topic_id')
+      .in('topic_id', topicIds)
+      .order('id', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
+
+    const rows = (data as { topic_id: string }[] | null) || [];
+    for (const r of rows) found.add(r.topic_id);
+    if (rows.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  return Array.from(found);
+}
 
 async function CourseDetailContent({
   params,
@@ -37,16 +63,10 @@ async function CourseDetailContent({
   const topicList = (topics as Topic[]) || [];
   const topicIds = topicList.map((t) => t.id);
 
-  const [{ data: hwTopicRows }, { data: authData }] = await Promise.all([
-    topicIds.length > 0
-      ? supabase.from('homework_tasks').select('topic_id').in('topic_id', topicIds)
-      : Promise.resolve({ data: [] }),
+  const [topicIdsWithHw, { data: authData }] = await Promise.all([
+    fetchHwTopicIds(topicIds),
     supabase.auth.getUser(),
   ]);
-
-  const topicIdsWithHw = Array.from(
-    new Set((hwTopicRows || []).map((r: { topic_id: string }) => r.topic_id))
-  );
 
   const user = authData.user;
   let profile: Profile | null = null;
@@ -95,11 +115,19 @@ async function CourseDetailContent({
     }
   }
 
+  const isTeacher = profile?.role === 'teacher';
+  const safeTopics: Topic[] = isTeacher
+    ? topicList
+    : topicList.map((t) => ({
+        ...t,
+        teacher_notes: '',
+      }));
+
   return (
     <CourseWorkspace
       key={course.id}
       course={course as Course}
-      initialTopics={topicList}
+      initialTopics={safeTopics}
       initialCompletedIds={completedIds}
       topicIdsWithHw={topicIdsWithHw}
       profile={profile}

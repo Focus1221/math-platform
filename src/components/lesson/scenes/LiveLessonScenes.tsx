@@ -829,16 +829,23 @@ export default function LiveLessonScenes({
             Дальше →
           </button>
         ) : (
-          <button
-            type="button"
-            onClick={() => {
-              markComplete();
-              onGoToPractice?.();
-            }}
-            className="btn-tactile px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 border-emerald-800 text-white text-xs font-extrabold"
-          >
-            🎮 В тренажёр →
-          </button>
+          <div className="flex items-center gap-2">
+            {!completed && (
+              <span className="hidden sm:inline text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
+                ⭐ Реши мини-проверку выше для звезды
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                playSound('click');
+                onGoToPractice?.();
+              }}
+              className="btn-tactile px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 border-emerald-800 text-white text-xs font-extrabold"
+            >
+              🎮 В тренажёр →
+            </button>
+          </div>
         )}
       </div>
     </div>

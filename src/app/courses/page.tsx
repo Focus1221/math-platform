@@ -89,6 +89,8 @@ async function CoursesContent() {
     profile = data as Profile | null;
   }
 
+  const admin = createAdminSupabase();
+
   const [{ data: coursesData }, rawTopics, tasksData] = await Promise.all([
     supabase
       .from('courses')
@@ -105,7 +107,7 @@ async function CoursesContent() {
         .range(from, to)
     ),
     fetchAllPages<RawTaskRow>((from, to) =>
-      supabase
+      admin
         .from('homework_tasks')
         .select('id, topic_id')
         .order('id', { ascending: true })
@@ -114,14 +116,16 @@ async function CoursesContent() {
   ]);
 
   const courses = (coursesData as Course[]) || [];
+  const visibleTopicIds = new Set(rawTopics.map((t) => t.id));
   const assessmentTopicIds = new Set(
     rawTopics.filter((t) => Boolean(t.is_assessment)).map((t) => t.id)
   );
 
-  // Сколько заданий ДЗ прикреплено к каждой теме
+  // Сколько заданий ДЗ прикреплено к каждой видимой теме (условия клиенту не передаются)
   const tasksByTopic = new Map<string, string[]>();
   const taskToTopic = new Map<string, string>();
   for (const t of tasksData) {
+    if (!visibleTopicIds.has(t.topic_id)) continue;
     taskToTopic.set(t.id, t.topic_id);
     const list = tasksByTopic.get(t.topic_id) || [];
     list.push(t.id);
@@ -146,7 +150,6 @@ async function CoursesContent() {
   const scheduleBadgeMap = new Map<string, 'today' | 'tomorrow'>();
 
   if (user) {
-    const admin = createAdminSupabase();
     const isTeacher = profile?.role === 'teacher';
 
     const loadScheduleRows = async (): Promise<RawScheduleRow[]> => {
