@@ -5,6 +5,7 @@
    ========================================================= */
 :root,
 html[data-theme="ocean"] {
+  color-scheme: light;
   --surface-bg: #93C5FD;
   --surface-card: #FFFFFF;
   --ink-main: #0F172A;
@@ -13,6 +14,7 @@ html[data-theme="ocean"] {
 }
 
 html[data-theme="chalk"] {
+  color-scheme: dark;
   --surface-bg: #0C251E;
   --surface-card: #14362C;
   --ink-main: #F8FAFC;
@@ -21,6 +23,7 @@ html[data-theme="chalk"] {
 }
 
 html[data-theme="sunset"] {
+  color-scheme: light;
   --surface-bg: #FBC2B5;
   --surface-card: #FFFBF6;
   --ink-main: #2A1710;
@@ -29,6 +32,7 @@ html[data-theme="sunset"] {
 }
 
 html[data-theme="comic"] {
+  color-scheme: light;
   --surface-bg: #FDE047;
   --surface-card: #FFFFFF;
   --ink-main: #0F172A;
@@ -37,6 +41,7 @@ html[data-theme="comic"] {
 }
 
 html[data-theme="cosmos"] {
+  color-scheme: dark;
   --surface-bg: #050816;
   --surface-card: #111830;
   --ink-main: #F1F5F9;
@@ -574,7 +579,10 @@ html[data-theme="cosmos"] .theme-scene--cosmos {
     background-color: rgba(11, 33, 27, 0.94);
   }
   [data-theme="chalk"] .bg-slate-50,
-  [data-theme="chalk"] .bg-slate-50\/70 {
+  [data-theme="chalk"] .bg-slate-50\/80,
+  [data-theme="chalk"] .bg-slate-50\/70,
+  [data-theme="chalk"] .bg-slate-50\/60,
+  [data-theme="chalk"] .bg-slate-50\/50 {
     background-color: #184035;
   }
   [data-theme="chalk"] .bg-slate-100,
@@ -645,7 +653,10 @@ html[data-theme="cosmos"] .theme-scene--cosmos {
     background-color: rgba(10, 15, 34, 0.92);
   }
   [data-theme="cosmos"] .bg-slate-50,
-  [data-theme="cosmos"] .bg-slate-50\/70 {
+  [data-theme="cosmos"] .bg-slate-50\/80,
+  [data-theme="cosmos"] .bg-slate-50\/70,
+  [data-theme="cosmos"] .bg-slate-50\/60,
+  [data-theme="cosmos"] .bg-slate-50\/50 {
     background-color: rgba(26, 36, 68, 0.78);
   }
   [data-theme="cosmos"] .bg-slate-100,

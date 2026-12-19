@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BADGES,
   getAlmatyDateStr,
@@ -31,6 +32,23 @@ export default function GamificationHeader({ stats, rewardBanner }: Props) {
   const [freezing, setFreezing] = useState(false);
 
   const shop = useShopState();
+
+  useEffect(() => {
+    if (!openModal) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openModal]);
 
   useEffect(() => {
     if (!stats) return;
@@ -193,36 +211,45 @@ export default function GamificationHeader({ stats, rewardBanner }: Props) {
       )}
 
       {/* Модалка Достижений и Магазина наград */}
-      {openModal && (
-        <div
-          onClick={() => setOpenModal(false)}
-          className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-3"
-        >
+      {openModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl max-h-[88vh] bg-white rounded-3xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden animate-pop"
+            onClick={() => setOpenModal(false)}
+            className="fixed inset-0 z-[70] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="gamification-modal-title"
           >
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
-              <div>
-                <h3 className="text-base font-extrabold text-slate-900">
-                  {modalTab === 'badges'
-                    ? '🏅 Мои достижения'
-                    : '🛍️ Магазин наград XP'}
-                </h3>
-                <p className="text-xs text-slate-500">
-                  {modalTab === 'badges'
-                    ? `Открыто ${unlockedSet.size} из ${BADGES.length} · Рекорд серии: ${pluralizeDays(stats.best_streak)}`
-                    : `Доступно ${availableCoins} 🪙 (10 XP = 1 монета · уровень и XP не тратятся)`}
-                </p>
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="theme-popover w-full max-w-2xl max-h-[88vh] bg-white rounded-3xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden animate-pop"
+            >
+              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
+                <div>
+                  <h3
+                    id="gamification-modal-title"
+                    className="text-base font-extrabold text-slate-900"
+                  >
+                    {modalTab === 'badges'
+                      ? '🏅 Мои достижения'
+                      : '🛍️ Магазин наград XP'}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {modalTab === 'badges'
+                      ? `Открыто ${unlockedSet.size} из ${BADGES.length} · Рекорд серии: ${pluralizeDays(stats.best_streak)}`
+                      : `Доступно ${availableCoins} 🪙 (10 XP = 1 монета · уровень и XP не тратятся)`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOpenModal(false)}
+                  aria-label="Закрыть окно"
+                  className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-slate-600 font-extrabold shrink-0"
+                >
+                  ✕
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setOpenModal(false)}
-                className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-slate-600 font-extrabold"
-              >
-                ✕
-              </button>
-            </div>
 
             {/* Переключатель вкладок */}
             <div className="px-5 pt-3 flex items-center gap-2">
@@ -463,7 +490,8 @@ export default function GamificationHeader({ stats, rewardBanner }: Props) {
               </div>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );
