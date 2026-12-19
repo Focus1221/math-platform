@@ -1,12 +1,18 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import ThemePicker from '@/components/layout/ThemePicker';
 import LanguagePicker from '@/components/layout/LanguagePicker';
-import { isSoundEnabled, playSound, setSoundEnabled } from '@/lib/audio/sound';
+import {
+  isSoundEnabled,
+  playSound,
+  setSoundEnabled,
+  subscribeSound,
+} from '@/lib/audio/sound';
+import { clearUserLocalState } from '@/lib/storage/userStorage';
 import { useLocale } from '@/lib/i18n/locale';
 import { UI_DICT } from '@/lib/i18n/dictionaries';
 import type { Profile } from '@/types/db';
@@ -33,16 +39,11 @@ export default function AppNav({ profile }: Props) {
     [dict]
   );
 
-  const [soundOn, setSoundOn] = useState(true);
+  const soundOn = useSyncExternalStore(subscribeSound, isSoundEnabled, () => true);
   const [teacherMenuOpen, setTeacherMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setSoundOn(isSoundEnabled());
-
-    const syncSound = () => setSoundOn(isSoundEnabled());
-    window.addEventListener('mathhub-sound-change', syncSound);
-
     function handleClickOutside(e: MouseEvent) {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setTeacherMenuOpen(false);
@@ -51,7 +52,6 @@ export default function AppNav({ profile }: Props) {
     document.addEventListener('mousedown', handleClickOutside);
 
     return () => {
-      window.removeEventListener('mathhub-sound-change', syncSound);
       document.removeEventListener('mousedown', handleClickOutside);
     };
   }, []);
@@ -59,11 +59,11 @@ export default function AppNav({ profile }: Props) {
   function toggleSound() {
     const next = !soundOn;
     setSoundEnabled(next);
-    setSoundOn(next);
     if (next) playSound('click');
   }
 
   async function handleLogout() {
+    await clearUserLocalState(profile?.id);
     await supabase.auth.signOut();
     router.push('/login');
     router.refresh();

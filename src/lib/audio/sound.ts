@@ -22,12 +22,20 @@ function getAudioContext(): AudioContext | null {
 
 export function isSoundEnabled(): boolean {
   if (typeof window === 'undefined') return true;
-  return window.localStorage.getItem(STORAGE_KEY) !== 'off';
+  try {
+    return window.localStorage.getItem(STORAGE_KEY) !== 'off';
+  } catch {
+    return true;
+  }
 }
 
 export function setSoundEnabled(enabled: boolean): void {
   if (typeof window === 'undefined') return;
-  window.localStorage.setItem(STORAGE_KEY, enabled ? 'on' : 'off');
+  try {
+    window.localStorage.setItem(STORAGE_KEY, enabled ? 'on' : 'off');
+  } catch {
+    // Игнорируем ограничения приватного режима
+  }
   window.dispatchEvent(new Event('mathhub-sound-change'));
 }
 export function subscribeSound(callback: () => void): () => void {

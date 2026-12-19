@@ -20,6 +20,7 @@ import TheoryTab from './TheoryTab';
 import type { BoardViewMode } from './board/boardTypes';
 import ConfettiBurst from '@/components/ui/ConfettiBurst';
 import { cleanSectionName, getScheduleBadge } from '@/lib/format/cleanTopic';
+import { getLastLessonStorageKey } from '@/lib/storage/userStorage';
 
 import {
   isSoundEnabled,
@@ -94,8 +95,6 @@ interface Props {
 }
 
 type TabId = 'theory' | 'interactive' | 'homework' | 'passport';
-
-const LAST_LESSON_STORAGE_KEY = 'mathhub_last_lesson';
 
 function syncLessonUrl(topicId: string, tab: TabId) {
   if (typeof window === 'undefined' || !topicId) return;
@@ -327,7 +326,7 @@ export default function CourseWorkspace({
     try {
       const safeTab = activeTab === 'passport' ? 'theory' : activeTab;
       window.localStorage.setItem(
-        LAST_LESSON_STORAGE_KEY,
+        getLastLessonStorageKey(profile?.id),
         JSON.stringify({
           courseId: course.id,
           courseTitle: course.title,
@@ -343,7 +342,7 @@ export default function CourseWorkspace({
     } catch {
       // Игнорируем ограничения приватного режима
     }
-  }, [activeTopic, activeTab, course.id, course.title]);
+  }, [activeTopic, activeTab, course.id, course.title, profile?.id]);
 
   function goToTopic(topic: Topic) {
     playSound('click');
@@ -1547,12 +1546,13 @@ export default function CourseWorkspace({
 
       {boardMode && (
         <BoardDrawOverlay
-          key={activeTopic?.id || 'global'}
+          key={`${profile?.id || 'guest'}:${activeTopic?.id || 'global'}`}
           onExitBoard={() => {
             setBoardMode(false);
             setBoardLayout('glass');
           }}
           topic={activeTopic}
+          userId={profile?.id || null}
           isTeacher={isTeacher}
           onMaterialSaved={(created) =>
             setMaterials((prev) => [...prev, created])

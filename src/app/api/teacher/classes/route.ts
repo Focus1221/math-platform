@@ -164,6 +164,21 @@ export async function DELETE(request: Request) {
     );
   }
 
+  // Сбрасываем не только classroom_id, но и текстовое class_name,
+  // чтобы у откреплённых учеников не оставалось устаревшее название класса
+  const { error: detachErr } = await ctx.admin
+    .from('profiles')
+    .update({
+      classroom_id: null,
+      class_name: '',
+    })
+    .eq('classroom_id', id)
+    .eq('role', 'student');
+
+  if (detachErr) {
+    return NextResponse.json({ error: detachErr.message }, { status: 500 });
+  }
+
   const { error } = await ctx.admin
     .from('classrooms')
     .delete()

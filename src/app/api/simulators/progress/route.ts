@@ -105,6 +105,31 @@ export async function POST(request: Request) {
         if (bySim) resolvedTopicId = String(bySim.id);
       }
 
+      // Если sim_type в БД ещё не синхронизирован (напр., 'percents' вместо 'percent_grid'/'diagrams'),
+      // привязываем тренажёр к точной теме программы 5 класса вместо падения в тему №1
+      if (!resolvedTopicId && targetGrade === 5) {
+        const SIM_DEFAULT_ORDER_GRADE5: Record<string, number> = {
+          coord_ray: 2,
+          divisibility: 11,
+          fractions_visual: 15,
+          sets: 43,
+          percent_grid: 47,
+          angles: 50,
+          diagrams: 53,
+        };
+        const fallbackOrder = SIM_DEFAULT_ORDER_GRADE5[simId];
+        if (fallbackOrder) {
+          const { data: byFallbackOrder } = await admin
+            .from('topics')
+            .select('id')
+            .eq('course_id', course.id)
+            .eq('order_index', fallbackOrder)
+            .limit(1)
+            .maybeSingle();
+          if (byFallbackOrder) resolvedTopicId = String(byFallbackOrder.id);
+        }
+      }
+
       if (!resolvedTopicId) {
         const { data: fallback } = await admin
           .from('topics')

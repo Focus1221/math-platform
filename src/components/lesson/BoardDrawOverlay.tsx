@@ -75,6 +75,7 @@ import {
   IconTriangle,
   IconUndo,
 } from './board/BoardIcons';
+import { getBoardStorageKey } from '@/lib/storage/userStorage';
 import type { Material, Topic } from '@/types/db';
 
 interface LaserSample {
@@ -104,6 +105,7 @@ type ShapeTool = 'line' | 'arrow' | 'rect' | 'triangle' | 'circle' | 'point';
 interface Props {
   onExitBoard: () => void;
   topic?: Topic | null;
+  userId?: string | null;
   isTeacher?: boolean;
   onMaterialSaved?: (material: Material) => void;
   onLayoutChange?: (mode: BoardViewMode) => void;
@@ -149,10 +151,6 @@ const MATH_QUICK_SYMBOLS = [
   '(',
   ')',
 ];
-
-function getBoardStorageKey(topicId?: string | null): string {
-  return `mathhub_board_v3_${topicId || 'global'}`;
-}
 
 function clampZoom(z: number): number {
   return Math.max(0.5, Math.min(2.5, Math.round(z * 100) / 100));
@@ -218,6 +216,7 @@ function loadStoredBoard(storageKey: string): {
 export default function BoardDrawOverlay({
   onExitBoard,
   topic = null,
+  userId = null,
   isTeacher = false,
   onMaterialSaved,
   onLayoutChange,
@@ -228,7 +227,7 @@ export default function BoardDrawOverlay({
   const mainCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const liveCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const boardStorageKey = getBoardStorageKey(topic?.id);
+  const boardStorageKey = getBoardStorageKey(topic?.id, userId);
   const [initialBoard] = useState(() => loadStoredBoard(boardStorageKey));
 
   // Доска сразу открывается на весь экран (100%), доступен быстрый переход в «Сплит»

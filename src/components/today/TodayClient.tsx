@@ -1,7 +1,8 @@
 'use client';
 
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import AppNav from '@/components/layout/AppNav';
 import GamificationHeader from '@/components/gamification/GamificationHeader';
 import DailyChallengeCard from '@/components/gamification/DailyChallengeCard';
@@ -10,6 +11,8 @@ import { useMistakes } from '@/lib/mistakes/mistakeStore';
 import { useLocale } from '@/lib/i18n/locale';
 import { UI_DICT } from '@/lib/i18n/dictionaries';
 import { cleanSectionName, formatShortRuDate } from '@/lib/format/cleanTopic';
+import { getLastLessonStorageKey } from '@/lib/storage/userStorage';
+import { showToast } from '@/lib/ui/feedbackStore';
 import type { Course, Profile } from '@/types/db';
 
 export interface TodayScheduleCard {
@@ -106,8 +109,6 @@ interface Props {
   tomorrowIso: string;
 }
 
-const LAST_LESSON_STORAGE_KEY = 'mathhub_last_lesson';
-
 const TAB_LABELS: Record<LastLessonSnapshot['tab'], string> = {
   theory: '📘 Слайды и конспект',
   interactive: '🎮 Тренажёр',
@@ -133,10 +134,10 @@ function subscribeLastLesson(callback: () => void): () => void {
   return () => window.removeEventListener('storage', callback);
 }
 
-function readLastLessonRaw(): string | null {
+function readLastLessonRaw(storageKey: string): string | null {
   if (typeof window === 'undefined') return null;
   try {
-    return window.localStorage.getItem(LAST_LESSON_STORAGE_KEY);
+    return window.localStorage.getItem(storageKey);
   } catch {
     return null;
   }
@@ -188,16 +189,26 @@ export default function TodayClient({
   todayIso,
   tomorrowIso,
 }: Props) {
+  const router = useRouter();
   const isTeacher = profile?.role === 'teacher';
   const locale = useLocale();
   const dict = UI_DICT[locale];
   const [selectedClassId, setSelectedClassId] = useState<string>(
     teacherClassrooms[0]?.id || ''
   );
+  const [joinCode, setJoinCode] = useState('');
+  const [joiningClass, setJoiningClass] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
+
+  const lastLessonStorageKey = getLastLessonStorageKey(profile?.id);
+  const readScopedLastLesson = useCallback(
+    () => readLastLessonRaw(lastLessonStorageKey),
+    [lastLessonStorageKey]
+  );
 
   const lastLessonRaw = useSyncExternalStore(
     subscribeLastLesson,
-    readLastLessonRaw,
+    readScopedLastLesson,
     () => null
   );
   const lastLesson = useMemo(() => parseLastLesson(lastLessonRaw), [lastLessonRaw]);
@@ -209,6 +220,37 @@ export default function TodayClient({
     rewardBanner,
     applyExternalReward,
   } = useGamification(Boolean(profile && !isTeacher));
+
+  async function handleJoinClass(e: React.FormEvent) {
+    e.preventDefault();
+    const cleaned = joinCode.trim().toUpperCase();
+    if (!cleaned || joiningClass) return;
+
+    setJoiningClass(true);
+    setJoinError(null);
+    try {
+      const res = await fetch('/api/student/join-class', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ classCode: cleaned }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setJoinError(data.error || 'Не удалось присоединиться к классу.');
+        return;
+      }
+      setJoinCode('');
+      showToast(
+        `Вы присоединились к классу ${data.classroom?.name || cleaned}!`,
+        'success'
+      );
+      router.refresh();
+    } catch {
+      setJoinError('Сетевая ошибка. Попробуйте ещё раз.');
+    } finally {
+      setJoiningClass(false);
+    }
+  }
 
   const firstName = profile?.full_name?.trim().split(/\s+/)[0] || '';
   const defaultCourse = courses[0] || null;
@@ -358,6 +400,60 @@ export default function TodayClient({
         {/* Панель уровня, XP, стрика и наград */}
         {profile && !isTeacher && (
           <GamificationHeader stats={gamificationStats} rewardBanner={rewardBanner} />
+        )}
+
+        {/* Форма присоединения к классу по коду для откреплённых учеников */}
+        {profile && !isTeacher && !studentClassroom && (
+          <section className="rounded-3xl bg-gradient-to-r from-sky-50 via-white to-indigo-50 border-2 border-indigo-200 p-4 sm:p-5 shadow-xs space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center text-xl shrink-0 shadow-xs">
+                  🏫
+                </div>
+                <div>
+                  <h2 className="text-sm sm:text-base font-extrabold text-slate-900">
+                    Присоединись к своему классу по коду
+                  </h2>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Введи код класса от учителя, чтобы видеть расписание уроков, ДЗ и оценки ФО.
+                  </p>
+                </div>
+              </div>
+
+              <form
+                onSubmit={handleJoinClass}
+                className="flex items-center gap-2 shrink-0 w-full sm:w-auto"
+              >
+                <input
+                  type="text"
+                  value={joinCode}
+                  onChange={(e) => {
+                    setJoinCode(e.target.value.toUpperCase());
+                    if (joinError) setJoinError(null);
+                  }}
+                  placeholder="Код (напр. 5B-2026)"
+                  maxLength={32}
+                  aria-label="Код класса от учителя"
+                  className="flex-1 sm:w-44 px-3.5 py-2.5 rounded-2xl border border-indigo-200 bg-white text-sm font-bold uppercase tracking-wider text-slate-900 placeholder:normal-case placeholder:tracking-normal placeholder:font-medium focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                />
+                <button
+                  type="submit"
+                  disabled={joiningClass || !joinCode.trim()}
+                  className="btn-tactile px-4 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 text-white text-xs sm:text-sm font-extrabold disabled:opacity-50 shrink-0"
+                >
+                  {joiningClass ? 'Входим...' : 'Войти в класс'}
+                </button>
+              </form>
+            </div>
+            {joinError && (
+              <p
+                role="alert"
+                className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2"
+              >
+                {joinError}
+              </p>
+            )}
+          </section>
         )}
 
         {/* Банк ошибок: быстрый ремонт пробелов */}

@@ -1,6 +1,7 @@
 import { Suspense } from 'react';
 import { connection } from 'next/server';
 import { createServerSupabase } from '@/lib/supabase/server';
+import { createAdminSupabase } from '@/lib/supabase/admin';
 import { getLocalDateISO } from '@/lib/format/cleanTopic';
 import TodayClient, {
   type ClassCommunityData,
@@ -14,6 +15,7 @@ import type { Course, Profile } from '@/types/db';
 async function TodayContent() {
   await connection();
   const supabase = await createServerSupabase();
+  const admin = createAdminSupabase();
 
   const todayIso = getLocalDateISO(0);
   const tomorrowIso = getLocalDateISO(1);
@@ -143,7 +145,7 @@ async function TodayContent() {
         .from('topics')
         .select('id, course_id, order_index, title, section, value_example, is_assessment')
         .in('id', scheduleTopicIds),
-      supabase
+      admin
         .from('homework_tasks')
         .select('id, topic_id, points, type')
         .in('topic_id', scheduleTopicIds),
@@ -248,7 +250,7 @@ async function TodayContent() {
 
     if (gradedRows && gradedRows.length > 0) {
       const gradedTaskIds = gradedRows.map((g) => g.task_id);
-      const { data: gTasks } = await supabase
+      const { data: gTasks } = await admin
         .from('homework_tasks')
         .select('id, topic_id, points')
         .in('id', gradedTaskIds);
@@ -286,8 +288,6 @@ async function TodayContent() {
   const recentFoScores: RecentFoCard[] = [];
   if (user && !isTeacher) {
     try {
-      const { createAdminSupabase } = await import('@/lib/supabase/admin');
-      const admin = createAdminSupabase();
       const { data: foRows } = await admin
         .from('lesson_fo_scores')
         .select('id, topic_id, total_score, is_absent, comment, updated_at')
@@ -334,8 +334,6 @@ async function TodayContent() {
   let classCommunity: ClassCommunityData | null = null;
   if (user && !isTeacher && profile?.classroom_id) {
     try {
-      const { createAdminSupabase } = await import('@/lib/supabase/admin');
-      const admin = createAdminSupabase();
       const { data: mates } = await admin
         .from('profiles')
         .select('id, full_name, xp, streak_days')

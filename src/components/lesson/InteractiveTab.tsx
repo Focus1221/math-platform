@@ -41,10 +41,41 @@ function resolveDefaultSim(topic: Topic): SimId {
 
   // Визуальные песочницы открываем по умолчанию только на точно подходящих темах
   if (topic.sim_type === 'coord_ray') return 'coord_ray';
-  if (topic.sim_type === 'angles') return 'angles';
   if (topic.sim_type === 'sets') return 'sets';
   if (topic.sim_type === 'percent_grid') return 'percent_grid';
   if (topic.sim_type === 'diagrams') return 'diagrams';
+
+  // Транспортир — только на теме измерения углов (№50), не на многоугольниках/окружности/разрезании
+  if (topic.sim_type === 'angles') {
+    const isNonProtractorGeometry =
+      topic.order_index === 51 ||
+      topic.order_index === 52 ||
+      topic.order_index === 56 ||
+      title.includes('многоугольник') ||
+      title.includes('окружност') ||
+      title.includes('круг') ||
+      title.includes('сектор') ||
+      title.includes('разрезан') ||
+      title.includes('складыван');
+    return isNonProtractorGeometry ? 'generator' : 'angles';
+  }
+
+  // Поддержка исторического sim_type = 'percents' в БД:
+  // тема 47 («Процент») -> percent_grid, тема 53 («Диаграммы») -> diagrams
+  if (topic.sim_type === 'percents') {
+    if (topic.order_index === 53 || title.includes('диаграмм')) {
+      return 'diagrams';
+    }
+    if (
+      topic.order_index === 47 ||
+      (title.includes('процент') &&
+        !title.includes('задач') &&
+        !title.includes('нахожден'))
+    ) {
+      return 'percent_grid';
+    }
+    return 'generator';
+  }
 
   // Блиц делимости 2/3/5/9/10 — именно на теме признаков делимости (№11)
   if (topic.sim_type === 'divisibility' && title.includes('признак')) {
