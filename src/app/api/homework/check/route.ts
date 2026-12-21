@@ -163,6 +163,7 @@ export async function POST(request: Request) {
         .single();
 
       if (subErr) {
+        await cleanupRejectedPhoto();
         return NextResponse.json({ error: subErr.message }, { status: 500 });
       }
 

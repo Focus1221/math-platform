@@ -82,14 +82,27 @@ export async function POST(request: Request) {
       }
 
       if (generatorMeta) {
-        const { data: byOrder } = await admin
+        const { data: byOrderAndQuarter } = await admin
           .from('topics')
           .select('id')
           .eq('course_id', course.id)
+          .eq('quarter', generatorMeta.quarter)
           .eq('order_index', generatorMeta.orderIndex)
           .limit(1)
           .maybeSingle();
-        if (byOrder) resolvedTopicId = String(byOrder.id);
+        if (byOrderAndQuarter) {
+          resolvedTopicId = String(byOrderAndQuarter.id);
+        } else {
+          const { data: byOrder } = await admin
+            .from('topics')
+            .select('id')
+            .eq('course_id', course.id)
+            .eq('order_index', generatorMeta.orderIndex)
+            .order('quarter', { ascending: true })
+            .limit(1)
+            .maybeSingle();
+          if (byOrder) resolvedTopicId = String(byOrder.id);
+        }
       }
 
       if (!resolvedTopicId) {

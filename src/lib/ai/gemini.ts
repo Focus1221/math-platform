@@ -6,6 +6,8 @@ export const GEMINI_MODELS = [
   'gemini-3.1-flash-lite',
 ] as const;
 
+export type GeminiThinkingLevel = 'LOW' | 'MEDIUM' | 'HIGH';
+
 export interface GeminiPart {
   text?: string;
   thought?: boolean;
@@ -17,6 +19,7 @@ export interface GeminiPart {
 
 export interface GeminiResponse {
   candidates?: {
+    finishReason?: string;
     content?: {
       parts?: GeminiPart[];
     };
@@ -28,6 +31,8 @@ export interface CallGeminiOptions {
   systemInstruction?: string;
   temperature?: number;
   maxOutputTokens?: number;
+  /** Уровень размышлений для Gemini 3/4 (по умолчанию LOW, чтобы Hydrogen не уходил в HIGH) */
+  thinkingLevel?: GeminiThinkingLevel;
   responseMimeType?: 'application/json' | 'text/plain';
   responseSchema?: Record<string, unknown>;
   logLabel?: string;
@@ -68,18 +73,60 @@ function resolveModelChain(explicit?: readonly string[]): string[] {
   return [envModel, ...base.filter((m) => m !== envModel)];
 }
 
+function isGemini4Model(model: string): boolean {
+  return /^gemini-(?:4|helium)/i.test(model);
+}
+
+function buildGeminiPayload(
+  model: string,
+  options: CallGeminiOptions,
+  includeThinkingConfig: boolean
+): string {
+  const generationConfig: Record<string, unknown> = {
+    maxOutputTokens: options.maxOutputTokens ?? 4096,
+  };
+
+  // Модели Gemini 4 игнорируют sampling-параметры (temperature/topP/topK),
+  // поэтому передаём temperature только фолбэкам семейства Gemini 3.x.
+  if (!isGemini4Model(model)) {
+    generationConfig.temperature = options.temperature ?? 0.6;
+  }
+
+  if (includeThinkingConfig) {
+    generationConfig.thinkingConfig = {
+      thinkingLevel: options.thinkingLevel ?? 'LOW',
+    };
+  }
+
+  if (options.responseMimeType) {
+    generationConfig.responseMimeType = options.responseMimeType;
+  }
+  if (options.responseSchema) {
+    generationConfig.responseSchema = options.responseSchema;
+  }
+
+  const payload: Record<string, unknown> = {
+    contents: [{ role: 'user', parts: options.parts }],
+    generationConfig,
+  };
+  if (options.systemInstruction) {
+    payload.systemInstruction = {
+      parts: [{ text: options.systemInstruction }],
+    };
+  }
+
+  return JSON.stringify(payload);
+}
+
 export function extractGeminiText(data: GeminiResponse): string {
   const parts = data?.candidates?.[0]?.content?.parts || [];
   const finalParts = parts.filter(
     (p) => !p.thought && typeof p.text === 'string' && p.text.trim().length > 0
   );
-  if (finalParts.length > 0) {
-    return finalParts
-      .map((p) => p.text)
-      .join('\n')
-      .trim();
-  }
-  return (parts[parts.length - 1]?.text || '').trim();
+  return finalParts
+    .map((p) => p.text)
+    .join('\n')
+    .trim();
 }
 
 export function tryParseJson(chunk: string): unknown | null {
@@ -190,104 +237,138 @@ export async function callGemini(
   );
   const deadline = Date.now() + totalBudgetMs;
 
-  const generationConfig: Record<string, unknown> = {
-    temperature: options.temperature ?? 0.6,
-    maxOutputTokens: options.maxOutputTokens ?? 2048,
-  };
-  if (options.responseMimeType) {
-    generationConfig.responseMimeType = options.responseMimeType;
-  }
-  if (options.responseSchema) {
-    generationConfig.responseSchema = options.responseSchema;
-  }
-
-  const payload: Record<string, unknown> = {
-    contents: [{ role: 'user', parts: options.parts }],
-    generationConfig,
-  };
-  if (options.systemInstruction) {
-    payload.systemInstruction = {
-      parts: [{ text: options.systemInstruction }],
-    };
-  }
-
-  const bodyStr = JSON.stringify(payload);
   let lastStatus = 502;
   let lastReason = 'Нет ответа от Gemini';
   const attempts: string[] = [];
 
   for (const model of models) {
-    const remainingMs = deadline - Date.now();
-    if (remainingMs < 2_500) {
-      lastStatus = 504;
-      attempts.push(`${model}:budget_exhausted`);
-      break;
-    }
+    let includeThinkingConfig = true;
 
-    const attemptTimeoutMs = Math.min(perAttemptCapMs, remainingMs);
-    const endpoint =
-      'https://generativelanguage.googleapis.com/v1beta/models/' +
-      encodeURIComponent(model) +
-      ':generateContent';
-
-    let res: Response;
-    try {
-      res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: bodyStr,
-        signal: AbortSignal.timeout(attemptTimeoutMs),
-      });
-    } catch (err) {
-      const isTimeout =
-        err instanceof DOMException &&
-        (err.name === 'TimeoutError' || err.name === 'AbortError');
-      lastStatus = isTimeout ? 504 : 502;
-      lastReason = isTimeout
-        ? `Превышен таймаут ожидания (${Math.round(attemptTimeoutMs / 1000)} с)`
-        : err instanceof Error
-          ? err.message
-          : 'Сетевая ошибка';
-      console.error(`${label} fetch failed (${model}):`, lastReason);
-      attempts.push(`${model}:${isTimeout ? 'timeout' : 'net_err'}`);
-      continue;
-    }
-
-    if (res.ok) {
-      const data = (await res.json()) as GeminiResponse;
-      return {
-        ok: true,
-        data,
-        text: extractGeminiText(data),
-        model,
-      };
-    }
-
-    lastStatus = res.status;
-    const errText = await res.text();
-    console.error(`${label} error (${model}, ${res.status}):`, errText);
-
-    try {
-      const errJson = JSON.parse(errText);
-      lastReason = errJson?.error?.message || errText.slice(0, 200);
-    } catch {
-      lastReason = errText.slice(0, 200);
-    }
-
-    attempts.push(`${model}:${res.status}`);
-
-    if (res.status === 400 && lastReason.toLowerCase().includes('api key')) {
-      break;
-    }
-
-    if (res.status === 503 || res.status === 429) {
-      const waitMs = Math.min(350, Math.max(0, deadline - Date.now() - 2_500));
-      if (waitMs > 50) {
-        await new Promise((r) => setTimeout(r, waitMs));
+    while (true) {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs < 2_500) {
+        lastStatus = 504;
+        attempts.push(`${model}:budget_exhausted`);
+        break;
       }
+
+      const attemptTimeoutMs = Math.min(perAttemptCapMs, remainingMs);
+      const endpoint =
+        'https://generativelanguage.googleapis.com/v1beta/models/' +
+        encodeURIComponent(model) +
+        ':generateContent';
+      const bodyStr = buildGeminiPayload(model, options, includeThinkingConfig);
+
+      let res: Response;
+      try {
+        res = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: bodyStr,
+          signal: AbortSignal.timeout(attemptTimeoutMs),
+        });
+      } catch (err) {
+        const isTimeout =
+          err instanceof DOMException &&
+          (err.name === 'TimeoutError' || err.name === 'AbortError');
+        lastStatus = isTimeout ? 504 : 502;
+        lastReason = isTimeout
+          ? `Превышен таймаут ожидания (${Math.round(attemptTimeoutMs / 1000)} с)`
+          : err instanceof Error
+            ? err.message
+            : 'Сетевая ошибка';
+        console.error(`${label} fetch failed (${model}):`, lastReason);
+        attempts.push(`${model}:${isTimeout ? 'timeout' : 'net_err'}`);
+        break;
+      }
+
+      if (res.ok) {
+        const data = (await res.json()) as GeminiResponse;
+        const text = extractGeminiText(data);
+        const finishReason = data?.candidates?.[0]?.finishReason || '';
+
+        if (!text) {
+          lastStatus = 502;
+          lastReason = `Пустой итоговый ответ (finishReason=${finishReason || 'unknown'})`;
+          console.error(`${label} empty output (${model}):`, lastReason);
+          attempts.push(
+            `${model}:${finishReason === 'MAX_TOKENS' ? 'max_tokens_empty' : 'empty'}`
+          );
+          break;
+        }
+
+        if (
+          options.responseMimeType === 'application/json' &&
+          finishReason === 'MAX_TOKENS' &&
+          extractJsonValues(text).length === 0
+        ) {
+          lastStatus = 502;
+          lastReason = 'JSON-ответ обрезан по лимиту maxOutputTokens';
+          console.error(`${label} truncated JSON (${model}):`, lastReason);
+          attempts.push(`${model}:truncated_json`);
+          break;
+        }
+
+        return {
+          ok: true,
+          data,
+          text,
+          model,
+        };
+      }
+
+      lastStatus = res.status;
+      const errText = await res.text();
+      console.error(`${label} error (${model}, ${res.status}):`, errText);
+
+      try {
+        const errJson = JSON.parse(errText);
+        lastReason = errJson?.error?.message || errText.slice(0, 200);
+      } catch {
+        lastReason = errText.slice(0, 200);
+      }
+
+      const lowerReason = lastReason.toLowerCase();
+
+      // Если переопределённая через GEMINI_MODEL модель не знает thinkingConfig — повторяем без него
+      if (
+        res.status === 400 &&
+        includeThinkingConfig &&
+        lowerReason.includes('thinking') &&
+        deadline - Date.now() >= 4_000
+      ) {
+        includeThinkingConfig = false;
+        attempts.push(`${model}:retry_no_thinking`);
+        continue;
+      }
+
+      attempts.push(`${model}:${res.status}`);
+
+      if (res.status === 400 && lowerReason.includes('api key')) {
+        return {
+          ok: false,
+          status: lastStatus,
+          httpStatus: 502,
+          error: 'Не удалось получить ответ от ИИ. Попробуй чуть позже.',
+          attempts,
+        };
+      }
+
+      if (res.status === 503 || res.status === 429) {
+        const waitMs = Math.min(350, Math.max(0, deadline - Date.now() - 2_500));
+        if (waitMs > 50) {
+          await new Promise((r) => setTimeout(r, waitMs));
+        }
+      }
+
+      break;
+    }
+
+    if (deadline - Date.now() < 2_500) {
+      break;
     }
   }
 

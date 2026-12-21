@@ -164,6 +164,22 @@ export async function DELETE(request: Request) {
     );
   }
 
+  const [{ data: affectedStudents }, { data: affectedCards }] = await Promise.all([
+    ctx.admin
+      .from('profiles')
+      .select('id')
+      .eq('classroom_id', id)
+      .eq('role', 'student'),
+    ctx.admin
+      .from('student_access_cards')
+      .select('student_id')
+      .eq('classroom_id', id),
+  ]);
+
+  const studentIds = (affectedStudents || []).map((row) => String(row.id));
+  const cardStudentIds = (affectedCards || []).map((row) => String(row.student_id));
+  const nowIso = new Date().toISOString();
+
   // Сбрасываем не только classroom_id, но и текстовое class_name,
   // чтобы у откреплённых учеников не оставалось устаревшее название класса
   const { error: detachErr } = await ctx.admin
@@ -179,6 +195,27 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ error: detachErr.message }, { status: 500 });
   }
 
+  // Явно открепляем PIN-карточки до удаления класса, чтобы они не удалились каскадно
+  // и ученик смог заново войти в новый класс по коду на /today
+  const { error: cardDetachErr } = await ctx.admin
+    .from('student_access_cards')
+    .update({
+      classroom_id: null,
+      updated_at: nowIso,
+    })
+    .eq('classroom_id', id);
+
+  if (cardDetachErr) {
+    if (studentIds.length > 0) {
+      await ctx.admin
+        .from('profiles')
+        .update({ classroom_id: id, class_name: owned.name })
+        .in('id', studentIds)
+        .eq('role', 'student');
+    }
+    return NextResponse.json({ error: cardDetachErr.message }, { status: 500 });
+  }
+
   const { error } = await ctx.admin
     .from('classrooms')
     .delete()
@@ -186,6 +223,19 @@ export async function DELETE(request: Request) {
     .eq('teacher_id', ctx.userId);
 
   if (error) {
+    if (studentIds.length > 0) {
+      await ctx.admin
+        .from('profiles')
+        .update({ classroom_id: id, class_name: owned.name })
+        .in('id', studentIds)
+        .eq('role', 'student');
+    }
+    if (cardStudentIds.length > 0) {
+      await ctx.admin
+        .from('student_access_cards')
+        .update({ classroom_id: id, updated_at: new Date().toISOString() })
+        .in('student_id', cardStudentIds);
+    }
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 

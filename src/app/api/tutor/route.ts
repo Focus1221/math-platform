@@ -226,7 +226,9 @@ ${historyBlock}${
       systemInstruction: systemPrompt,
       parts,
       temperature: 0.6,
-      maxOutputTokens: 2048,
+      thinkingLevel: hasPhoto ? 'MEDIUM' : 'LOW',
+      maxOutputTokens: hasPhoto ? 6144 : 4096,
+      timeoutMs: hasPhoto ? 24_000 : 18_000,
       logLabel: hasPhoto ? 'ИИ-тьютор (Vision)' : 'ИИ-тьютор',
     });
 

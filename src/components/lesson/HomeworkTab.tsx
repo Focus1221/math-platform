@@ -938,7 +938,10 @@ export default function HomeworkTab({
         path
       );
       if (!saved) {
-        await supabase.storage.from('student-submissions').remove([path]);
+        await supabase.storage
+          .from('student-submissions')
+          .remove([path])
+          .catch(() => {});
         return;
       }
 

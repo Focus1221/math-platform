@@ -14,15 +14,23 @@ export async function POST(request: Request) {
   try {
     const clientIp = getClientIp(request);
 
-    const generalLimit = await checkRateLimit(`register:${clientIp}`, 10, 3600);
-    if (!generalLimit.allowed) {
+    // Общий потолок от флуда (60/час), чтобы не блокировать целый школьный класс за общим Wi-Fi/NAT
+    const burstLimit = await checkRateLimit(`register_burst:${clientIp}`, 60, 3600);
+    if (!burstLimit.allowed) {
       return NextResponse.json(
         { error: 'Слишком много попыток регистрации. Попробуй позже.' },
         { status: 429 }
       );
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== 'object') {
+      return NextResponse.json(
+        { error: 'Некорректный формат запроса.' },
+        { status: 400 }
+      );
+    }
+
     const fullName = String(body.fullName || '').trim();
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
@@ -42,12 +50,32 @@ export async function POST(request: Request) {
       );
     }
 
+    const emailLimit = await checkRateLimit(`register_email:${email}`, 5, 900);
+    if (!emailLimit.allowed) {
+      return NextResponse.json(
+        { error: 'Слишком много попыток для этого email. Подождите 15 минут.' },
+        { status: 429 }
+      );
+    }
+
     const admin = createAdminSupabase();
     let classroomId: string | null = null;
     let className = '';
     let gradeNumber: number | null = null;
 
     if (role === 'teacher') {
+      const teacherLimit = await checkRateLimit(
+        `register_teacher:${clientIp}`,
+        10,
+        3600
+      );
+      if (!teacherLimit.allowed) {
+        return NextResponse.json(
+          { error: 'Слишком много попыток регистрации. Попробуй позже.' },
+          { status: 429 }
+        );
+      }
+
       const inviteLimit = await checkRateLimit(
         `teacher_invite:${clientIp}`,
         5,
@@ -75,6 +103,19 @@ export async function POST(request: Request) {
         );
       }
     } else if (classCode) {
+      // Расширенный лимит для класса за школьным Wi-Fi/NAT (до 45 учеников/час)
+      const classIpLimit = await checkRateLimit(
+        `register_class_ip:${clientIp}`,
+        45,
+        3600
+      );
+      if (!classIpLimit.allowed) {
+        return NextResponse.json(
+          { error: 'Слишком много регистраций с этого подключения. Попробуй позже.' },
+          { status: 429 }
+        );
+      }
+
       const { data: cls } = await admin
         .from('classrooms')
         .select('id, name, grade_number')
@@ -82,14 +123,48 @@ export async function POST(request: Request) {
         .maybeSingle();
 
       if (!cls) {
+        const badCodeLimit = await checkRateLimit(
+          `register_bad_class:${clientIp}`,
+          10,
+          900,
+          { failClosed: true }
+        );
+        if (!badCodeLimit.allowed) {
+          return NextResponse.json(
+            { error: 'Слишком много неверных попыток ввода кода класса. Подождите 15 минут.' },
+            { status: 429 }
+          );
+        }
         return NextResponse.json(
           { error: `Класс с кодом «${classCode}» не найден. Проверьте код у учителя.` },
           { status: 400 }
         );
       }
+
+      const perClassLimit = await checkRateLimit(
+        `register_classroom:${cls.id}`,
+        45,
+        3600
+      );
+      if (!perClassLimit.allowed) {
+        return NextResponse.json(
+          { error: 'Достигнут часовой лимит регистраций в этот класс. Попробуйте позже.' },
+          { status: 429 }
+        );
+      }
+
       classroomId = cls.id;
       className = cls.name;
       gradeNumber = cls.grade_number;
+    } else {
+      // Открытая регистрация без кода класса — более строгий IP-лимит
+      const openLimit = await checkRateLimit(`register_open:${clientIp}`, 15, 3600);
+      if (!openLimit.allowed) {
+        return NextResponse.json(
+          { error: 'Слишком много попыток регистрации. Попробуй позже.' },
+          { status: 429 }
+        );
+      }
     }
 
     const supabase = await createServerSupabase();

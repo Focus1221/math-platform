@@ -94,7 +94,8 @@ ${cleaned.replace(/</g, '‹').replace(/>/g, '›')}
     const result = await callGemini({
       parts: [{ text: prompt }],
       temperature: 0.15,
-      maxOutputTokens: 2048,
+      thinkingLevel: 'MEDIUM',
+      maxOutputTokens: 6144,
       responseMimeType: 'application/json',
       responseSchema: RUBRIC_SCHEMA,
       timeoutMs: 25_000,

@@ -228,10 +228,11 @@ ${
 - В "solution_hint" напиши короткую наводящую подсказку на случай ошибки.
 - Обязательно перепроверь арифметику каждого задания!`;
 
-   const result = await callGemini({
+    const result = await callGemini({
       parts: [{ text: prompt }],
       temperature: 0.6,
-      maxOutputTokens: 4096,
+      thinkingLevel: 'MEDIUM',
+      maxOutputTokens: 8192,
       responseMimeType: 'application/json',
       responseSchema: HOMEWORK_SCHEMA,
       timeoutMs: 25_000,

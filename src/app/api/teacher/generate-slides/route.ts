@@ -366,10 +366,11 @@ ${safeWish}
     const result = await callGemini({
       parts: [{ text: prompt }],
       temperature: 0.7,
-      maxOutputTokens: 8192,
+      thinkingLevel: 'MEDIUM',
+      maxOutputTokens: 16384,
       responseMimeType: 'application/json',
       responseSchema: SLIDES_SCHEMA,
-      timeoutMs: 28_000,
+      timeoutMs: 30_000,
       totalBudgetMs: 54_000,
       logLabel: 'Gemini slides',
     });

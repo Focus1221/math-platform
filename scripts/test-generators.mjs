@@ -276,6 +276,135 @@ function run() {
     );
   }
 
+  // 4. Проверка маршрутизации 2-й четверти, метаданных /simulators и тем 51/52/56
+  const { resolveGeneratorIdForTopic, getGeneratorTopicMeta } = generatorsMod;
+  const routeCases = [
+    {
+      topic: {
+        order_index: 23,
+        quarter: 2,
+        title: 'Сложение и вычитание обыкновенных дробей с разными знаменателями',
+        sim_type: 'fractions_calc',
+      },
+      expected: 'q2_add_sub_frac',
+    },
+    {
+      topic: {
+        order_index: 24,
+        quarter: 2,
+        title: 'Вычитание дроби из натурального числа',
+        sim_type: 'fractions_calc',
+      },
+      expected: 'q2_sub_mixed',
+    },
+    {
+      topic: {
+        order_index: 25,
+        quarter: 2,
+        title: 'Сложение и вычитание смешанных чисел (СОР №4)',
+        sim_type: 'fractions_calc',
+      },
+      expected: 'q2_mixed_add_sub',
+    },
+    {
+      topic: {
+        order_index: 26,
+        quarter: 2,
+        title: 'Умножение обыкновенных дробей и смешанных чисел. Взаимно обратные числа',
+        sim_type: 'fractions_calc',
+      },
+      expected: 'q2_mul_and_recip',
+    },
+    {
+      topic: {
+        order_index: 51,
+        quarter: 4,
+        title: 'Многоугольник',
+        sim_type: 'angles',
+      },
+      expected: 'q4_polygons',
+    },
+    {
+      topic: {
+        order_index: 52,
+        quarter: 4,
+        title: 'Окружность. Круг. Круговой сектор',
+        sim_type: 'angles',
+      },
+      expected: 'q4_circle_sector',
+    },
+    {
+      topic: {
+        order_index: 56,
+        quarter: 4,
+        title: 'Задачи на разрезание и складывание фигур',
+        sim_type: 'angles',
+      },
+      expected: 'q4_cut_fold',
+    },
+  ];
+
+  for (const rc of routeCases) {
+    const actual = resolveGeneratorIdForTopic(rc.topic);
+    if (actual !== rc.expected) {
+      errors.push(
+        `[routing]: тема №${rc.topic.order_index} "${rc.topic.title}" → "${actual}", ожидалось "${rc.expected}"`
+      );
+    }
+  }
+
+  const metaCases = [
+    { id: 'q2_add_mixed', orderIndex: 25, quarter: 2 },
+    { id: 'q2_mixed_add_sub', orderIndex: 25, quarter: 2 },
+    { id: 'q2_mul_frac', orderIndex: 26, quarter: 2 },
+    { id: 'q2_mul_and_recip', orderIndex: 26, quarter: 2 },
+    { id: 'q2_reciprocal', orderIndex: 26, quarter: 2 },
+  ];
+  for (const mc of metaCases) {
+    const meta = getGeneratorTopicMeta(mc.id);
+    if (!meta || meta.orderIndex !== mc.orderIndex || meta.quarter !== mc.quarter) {
+      errors.push(
+        `[meta]: getGeneratorTopicMeta("${mc.id}") = ${JSON.stringify(meta)}, ожидалось orderIndex=${mc.orderIndex}, quarter=${mc.quarter}`
+      );
+    }
+  }
+
+  // 5. Проверка extractGeminiText: thought-блоки никогда не возвращаются как финальный ответ
+  const geminiMod = loadTsModule(path.join(SRC_ROOT, 'lib/ai/gemini.ts'));
+  const thoughtOnly = geminiMod.extractGeminiText({
+    candidates: [
+      {
+        finishReason: 'MAX_TOKENS',
+        content: {
+          parts: [{ thought: true, text: 'Внутреннее рассуждение: ответ 42' }],
+        },
+      },
+    ],
+  });
+  if (thoughtOnly !== '') {
+    errors.push(
+      `[gemini]: extractGeminiText вернул thought-блок вместо пустой строки: "${thoughtOnly}"`
+    );
+  }
+  const mixedOutput = geminiMod.extractGeminiText({
+    candidates: [
+      {
+        finishReason: 'STOP',
+        content: {
+          parts: [
+            { thought: true, text: 'Секретный черновик' },
+            { text: 'Наводящий вопрос ученику' },
+          ],
+        },
+      },
+    ],
+  });
+  if (mixedOutput !== 'Наводящий вопрос ученику') {
+    errors.push(
+      `[gemini]: extractGeminiText не отфильтровал thought-блок: "${mixedOutput}"`
+    );
+  }
+
   console.log(`Генераторов проверено: ${GENERATOR_LIST.length}`);
   console.log(`Задач прогнано: ${checkedTasks}`);
   console.log(`Карточек Арены прогнано: ${checkedArenaCards}`);
@@ -291,7 +420,7 @@ function run() {
     process.exit(1);
   }
 
-  console.log('\n✓ Все генераторы и колода Арены прошли проверку без ошибок!');
+  console.log('\n✓ Все генераторы, маршрутизация, Gemini-парсер и колода Арены прошли проверку без ошибок!');
 }
 
 run();

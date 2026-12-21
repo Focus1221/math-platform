@@ -295,6 +295,7 @@ async function run() {
   // 5. Сквозной тест RPC-функций, Auth и RLS-политик
   console.log('\n--- 4. RPC-функции, Auth и RLS-безопасность ---');
   let tempUserId = null;
+  let tempTeacherId = null;
   let tempCourseId = null;
   let tempTopicId = null;
   const rateKey = `__healthcheck_rate_${stamp}`;
@@ -566,8 +567,81 @@ async function run() {
 
       await anon.auth.signOut();
     }
+
+    // 5.5 Проверка RLS-изоляции между учителями (чужие классы, PIN-коды, расписание, сдачи)
+    const foreignClassrooms = (classrooms || []).filter((c) => Boolean(c.teacher_id));
+    if (foreignClassrooms.length > 0) {
+      const teacherEmail = `hc_t2_${stamp}@teacher.mathhub.local`;
+      const teacherPassword = `HcTeach_${stamp}!`;
+      const { data: createdTeacher, error: tAuthErr } =
+        await admin.auth.admin.createUser({
+          email: teacherEmail,
+          password: teacherPassword,
+          email_confirm: true,
+          user_metadata: { full_name: 'Тест Второй Учитель' },
+        });
+
+      if (!tAuthErr && createdTeacher?.user) {
+        tempTeacherId = createdTeacher.user.id;
+        await admin.from('profiles').upsert({
+          id: tempTeacherId,
+          full_name: 'Тест Второй Учитель',
+          role: 'teacher',
+        });
+
+        const { data: tSignIn } = await anon.auth.signInWithPassword({
+          email: teacherEmail,
+          password: teacherPassword,
+        });
+
+        if (tSignIn?.session) {
+          const [
+            { data: leakedClasses },
+            { data: leakedTeacherCards },
+            { data: leakedSchedules },
+            { data: leakedSubs },
+          ] = await Promise.all([
+            anon.from('classrooms').select('id, join_code').limit(1),
+            anon.from('student_access_cards').select('student_id, pin_code').limit(1),
+            anon.from('class_schedule').select('id, classroom_id').limit(1),
+            anon.from('submissions').select('id, student_id').limit(1),
+          ]);
+
+          const leaks = [];
+          if (Array.isArray(leakedClasses) && leakedClasses.length > 0) {
+            leaks.push('classrooms');
+          }
+          if (Array.isArray(leakedTeacherCards) && leakedTeacherCards.length > 0) {
+            leaks.push('student_access_cards (PIN)');
+          }
+          if (Array.isArray(leakedSchedules) && leakedSchedules.length > 0) {
+            leaks.push('class_schedule');
+          }
+          if (Array.isArray(leakedSubs) && leakedSubs.length > 0) {
+            leaks.push('submissions');
+          }
+
+          if (leaks.length > 0) {
+            fail(
+              'RLS-изоляция между учителями',
+              `УТЕЧКА: второй учитель видит чужие таблицы: ${leaks.join(', ')}`
+            );
+          } else {
+            pass(
+              'RLS-изоляция между учителями',
+              'чужие классы, PIN-коды, расписание и сдачи изолированы'
+            );
+          }
+
+          await anon.auth.signOut();
+        }
+      }
+    }
   } finally {
     // Полная уборка временных тестовых данных
+    if (tempTeacherId) {
+      await admin.auth.admin.deleteUser(tempTeacherId);
+    }
     if (tempUserId) {
       await admin.from('lesson_stars').delete().eq('user_id', tempUserId);
       await admin.from('topic_progress').delete().eq('student_id', tempUserId);

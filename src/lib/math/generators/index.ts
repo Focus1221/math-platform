@@ -115,12 +115,13 @@ export const GENERATOR_LIST: GeneratorEntry[] = Object.values(ALL_GENERATORS);
 
 export function getGeneratorTopicMeta(
   generatorId: string
-): { orderIndex: number; gradeNumber: number } | null {
+): { orderIndex: number; gradeNumber: number; quarter: number } | null {
   const entry = ALL_GENERATORS[generatorId];
   if (!entry || typeof entry.orderIndex !== 'number') return null;
   return {
     orderIndex: entry.orderIndex,
     gradeNumber: entry.gradeNumber ?? 5,
+    quarter: entry.quarter,
   };
 }
 

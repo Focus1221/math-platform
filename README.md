@@ -41,7 +41,9 @@
    SUPABASE_SERVICE_ROLE_KEY=...
    GEMINI_API_KEY=...
    ```
-3. (Опционально) Примените идемпотентную миграцию `supabase/migrations/20261219_platform_upgrades.sql` в Supabase SQL Editor для облачной синхронизации банка ошибок, магазина XP и архива рефлексий.
+3. Примените идемпотентные SQL-миграции в Supabase SQL Editor:
+   - `supabase/migrations/20261219_platform_upgrades.sql` — облачная синхронизация банка ошибок, магазина XP и архива рефлексий;
+   - `supabase/migrations/20261221_rls_teacher_isolation.sql` — усиление RLS (запрет прямой записи в `submissions`/`profiles`, скрытие СОР/СОЧ до старта таймера, изоляция учителей по `teacher_id`), синхронизация `sim_type` и чистка тестовых записей.
 4. Загрузите учебные программы:
    ```bash
    node scripts/seed-grade5.mjs

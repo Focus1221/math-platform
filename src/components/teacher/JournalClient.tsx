@@ -352,10 +352,17 @@ export default function JournalClient({
   }
 
   async function handleDeleteClass(cls: ClassroomRow) {
+    const pinStudentsInClass = students.filter(
+      (s) => s.classroom_id === cls.id && Boolean(s.login_username)
+    );
+    const pinHint =
+      pinStudentsInClass.length > 0
+        ? ` Убедитесь, что у ${pinStudentsInClass.length} PIN-учеников сохранились их карточки (логин и PIN) — после входа они смогут ввести код нового класса на странице «Сегодня».`
+        : '';
+
     const confirmed = await confirmDialog({
       title: `Удалить класс ${cls.name}?`,
-      message:
-        'Аккаунты учеников не удалятся — они открепятся от класса и смогут присоединиться к новому по коду.',
+      message: `Аккаунты учеников не удалятся — они открепятся от класса и смогут присоединиться к новому по коду на странице «Сегодня».${pinHint}`,
       confirmLabel: 'Удалить класс',
       tone: 'danger',
     });
@@ -428,9 +435,12 @@ export default function JournalClient({
     const nextId = classroomId || null;
 
     if (!nextId) {
+      const pinDetails = student.login_username
+        ? ` Сохраните данные входа (логин: ${student.login_username}${student.pin_code ? `, PIN: ${student.pin_code}` : ''}), чтобы ученик смог войти и привязаться к новому классу на странице «Сегодня».`
+        : '';
       const confirmed = await confirmDialog({
         title: 'Открепить ученика от класса?',
-        message: `Открепить ученика «${student.full_name}» от класса? Он исчезнет из вашего журнала и сможет войти в другой класс по коду приглашения.`,
+        message: `Открепить ученика «${student.full_name}» от класса? Он исчезнет из вашего журнала и сможет войти в другой класс по коду приглашения на странице «Сегодня».${pinDetails}`,
         confirmLabel: 'Открепить',
         tone: 'danger',
       });
