@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { playSound } from '@/lib/audio/sound';
 import {
   closeMathKeyboard,
@@ -65,10 +65,13 @@ export default function MathKeyboardDock() {
     () => null
   );
   const [layout, setLayout] = useState<'num' | 'fx'>('num');
+  const dockRef = useRef<HTMLDivElement | null>(null);
+  const isOpen = Boolean(active && !active.disabled);
+  const activeId = active?.id ?? null;
 
   // Закрытие по Esc и по клику вне клавиатуры и активного поля
   useEffect(() => {
-    if (!active) return;
+    if (!isOpen) return;
 
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
@@ -90,7 +93,41 @@ export default function MathKeyboardDock() {
       window.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('pointerdown', handlePointerDown);
     };
-  }, [active]);
+  }, [isOpen]);
+
+  // Освобождаем нижний отступ страницы и плавно прокручиваем поле ввода выше клавиатуры,
+  // чтобы условие задачи, подсказки и кнопка ответа не перекрывались доком
+  useEffect(() => {
+    if (!isOpen || !activeId) return;
+
+    const prevPaddingBottom = document.body.style.paddingBottom;
+
+    const syncViewport = () => {
+      const dockHeight =
+        dockRef.current?.getBoundingClientRect().height || 300;
+      document.body.style.paddingBottom = `${Math.ceil(dockHeight + 32)}px`;
+
+      const cur = getMathKeyboardSnapshot();
+      const el = cur?.inputRef?.current;
+      if (!el) return;
+
+      const rect = el.getBoundingClientRect();
+      const dockTop = window.innerHeight - dockHeight;
+      const safeBottom = Math.max(200, dockTop - 56);
+      if (rect.bottom > safeBottom) {
+        const delta = rect.bottom - safeBottom;
+        window.scrollBy({ top: delta, behavior: 'smooth' });
+      } else if (rect.top < 76) {
+        window.scrollBy({ top: rect.top - 96, behavior: 'smooth' });
+      }
+    };
+
+    const rafId = requestAnimationFrame(syncViewport);
+    return () => {
+      cancelAnimationFrame(rafId);
+      document.body.style.paddingBottom = prevPaddingBottom;
+    };
+  }, [isOpen, activeId]);
 
   if (!active || active.disabled) return null;
 
@@ -204,7 +241,10 @@ export default function MathKeyboardDock() {
       data-math-keyboard="true"
       className="fixed bottom-0 inset-x-0 z-[75] px-0 sm:px-2 pt-2 pointer-events-none select-none print:hidden"
     >
-      <div className="math-kb-shell pointer-events-auto max-w-lg mx-auto rounded-t-3xl rounded-b-none sm:rounded-3xl border-2 border-b-0 sm:border-b-2 border-slate-200 bg-white/98 backdrop-blur-xl shadow-2xl p-2.5 sm:p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-2 animate-pop">
+      <div
+        ref={dockRef}
+        className="math-kb-shell pointer-events-auto max-w-lg mx-auto rounded-t-3xl rounded-b-none sm:rounded-3xl border-2 border-b-0 sm:border-b-2 border-slate-200 bg-white/98 backdrop-blur-xl shadow-2xl p-2.5 sm:p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-2 animate-pop"
+      >
         {/* Верхняя полоса: живой предпросмотр ответа + переключатели */}
         <div className="flex items-center gap-1.5">
           <div className="flex-1 min-w-0 h-9 px-3 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-between gap-2 overflow-hidden">

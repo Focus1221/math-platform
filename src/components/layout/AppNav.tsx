@@ -72,24 +72,24 @@ export default function AppNav({ profile }: Props) {
   return (
     <>
       <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
-        <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-2 sm:gap-3">
+        <div className="max-w-6xl mx-auto px-2.5 sm:px-4 h-16 flex items-center justify-between gap-1.5 sm:gap-2.5">
           {/* Логотип */}
-          <Link href="/today" className="flex items-center gap-2.5 shrink-0 group">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 text-white flex items-center justify-center font-extrabold text-lg shadow-sm group-hover:scale-105 transition">
+          <Link href="/today" className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 group">
+            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 text-white flex items-center justify-center font-extrabold text-base sm:text-lg shadow-sm group-hover:scale-105 transition shrink-0">
               ∑
             </div>
-            <div>
-              <div className="text-sm sm:text-base font-extrabold text-slate-900 leading-tight">
+            <div className="min-w-0">
+              <div className="text-xs sm:text-base font-extrabold text-slate-900 leading-tight whitespace-nowrap">
                 MathHub
               </div>
-              <div className="text-[11px] font-semibold text-slate-500 hidden sm:block">
+              <div className="text-[11px] font-semibold text-slate-500 hidden lg:block whitespace-nowrap">
                 {isTeacher ? dict.brandSubTeacher : dict.brandSubStudent}
               </div>
             </div>
           </Link>
 
           {/* 4 главные вкладки (ПК / планшет) */}
-          <nav className="hidden md:flex items-center gap-1 p-1.5 bg-slate-100/90 rounded-2xl border border-slate-200/70">
+          <nav className="hidden md:flex items-center gap-1 p-1 bg-slate-100/90 rounded-2xl border border-slate-200/70 shrink-0">
             {mainLinks.map((item) => {
               const active =
                 pathname === item.href ||
@@ -99,34 +99,37 @@ export default function AppNav({ profile }: Props) {
                   key={item.href}
                   href={item.href}
                   onClick={() => playSound('click')}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 ${
+                  className={`px-2.5 lg:px-3 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 transition flex items-center gap-1.5 ${
                     active
                       ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   <span>{item.icon}</span>
-                  <span>{item.label}</span>
+                  <span className="lg:hidden">{item.shortLabel}</span>
+                  <span className="hidden lg:inline">{item.label}</span>
                 </Link>
               );
             })}
           </nav>
 
           {/* Правая часть: кабинет учителя, язык/словарь, стиль, звук, профиль */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             {isTeacher && (
-              <div className="relative" ref={menuRef}>
+              <div className="relative shrink-0" ref={menuRef}>
                 <button
                   type="button"
                   onClick={() => setTeacherMenuOpen((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-extrabold transition ${
+                  title={dict.navCabinet}
+                  aria-label={dict.navCabinet}
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 h-8 sm:h-9 px-2 sm:px-2.5 lg:px-3 rounded-xl border text-xs font-extrabold whitespace-nowrap shrink-0 transition ${
                     pathname.startsWith('/teacher') || teacherMenuOpen
                       ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs'
                       : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-200'
                   }`}
                 >
                   <span>👨‍🏫</span>
-                  <span className="hidden sm:inline">{dict.navCabinet}</span>
+                  <span className="hidden lg:inline">{dict.navCabinet}</span>
                   <span className="text-[10px]">▾</span>
                 </button>
 
@@ -193,14 +196,31 @@ export default function AppNav({ profile }: Props) {
             <LanguagePicker />
 
             {/* Выбор стиля платформы */}
-            <ThemePicker />
+            <ThemePicker compact />
 
             {/* Звук */}
             <button
               type="button"
               onClick={toggleSound}
-              title={soundOn ? 'Выключить звуки' : 'Включить звуки'}
-              className={`w-9 h-9 rounded-xl border flex items-center justify-center text-sm transition ${
+              title={
+                soundOn
+                  ? locale === 'kk'
+                    ? 'Дыбысты өшіру'
+                    : 'Выключить звуки'
+                  : locale === 'kk'
+                    ? 'Дыбысты қосу'
+                    : 'Включить звуки'
+              }
+              aria-label={
+                soundOn
+                  ? locale === 'kk'
+                    ? 'Дыбысты өшіру'
+                    : 'Выключить звуки'
+                  : locale === 'kk'
+                    ? 'Дыбысты қосу'
+                    : 'Включить звуки'
+              }
+              className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl border flex items-center justify-center text-sm shrink-0 transition ${
                 soundOn
                   ? 'bg-slate-50 border-slate-200 text-slate-700 hover:border-indigo-300'
                   : 'bg-slate-100 border-slate-200 text-slate-400'
@@ -210,22 +230,27 @@ export default function AppNav({ profile }: Props) {
             </button>
 
             {profile ? (
-              <div className="flex items-center gap-1.5">
-                <span className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-bold text-slate-700 max-w-[160px] truncate">
+              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                <span className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 text-xs font-bold text-slate-700 max-w-[136px] truncate">
                   {isTeacher ? '✨' : '🎓'} {profile.full_name}
                 </span>
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-xs font-bold text-slate-600 transition"
+                  title={dict.logout}
+                  aria-label={dict.logout}
+                  className="h-8 sm:h-9 px-2 sm:px-3 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-xs font-bold text-slate-600 whitespace-nowrap shrink-0 flex items-center justify-center transition"
                 >
-                  {dict.logout}
+                  <span className="hidden sm:inline">{dict.logout}</span>
+                  <span className="sm:hidden text-sm leading-none" aria-hidden="true">
+                    ↪
+                  </span>
                 </button>
               </div>
             ) : (
               <Link
                 href="/login"
-                className="btn-tactile px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 text-white text-xs font-extrabold transition"
+                className="btn-tactile px-2.5 sm:px-4 h-8 sm:h-9 inline-flex items-center justify-center rounded-xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 text-white text-xs font-extrabold whitespace-nowrap shrink-0 transition"
               >
                 {dict.login}
               </Link>

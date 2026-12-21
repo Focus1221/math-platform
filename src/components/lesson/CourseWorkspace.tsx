@@ -723,7 +723,7 @@ export default function CourseWorkspace({
                   playSound('click');
                   setDrawerOpen(true);
                 }}
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 text-xs font-extrabold border border-slate-200 transition shrink-0"
+                className="inline-flex items-center gap-1.5 h-8 sm:h-9 px-2 sm:px-3 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 text-xs font-extrabold border border-slate-200 whitespace-nowrap transition shrink-0"
                 title="Открыть список всех уроков курса"
               >
                 <span>🗺️</span>
@@ -769,7 +769,7 @@ export default function CourseWorkspace({
               type="button"
               onClick={toggleSound}
               title={soundOn ? 'Выключить звуки' : 'Включить звуки'}
-              className={`w-9 h-9 rounded-xl border flex items-center justify-center text-sm transition ${
+              className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl border flex items-center justify-center text-sm shrink-0 transition ${
                 soundOn
                   ? 'bg-slate-50 border-slate-200 text-slate-700 hover:border-indigo-300'
                   : 'bg-slate-100 border-slate-200 text-slate-400'
@@ -783,7 +783,7 @@ export default function CourseWorkspace({
               onClick={toggleBoardMode}
               title="Режим проектора с маркером"
               aria-label={boardMode ? 'Выйти из режима доски' : 'Режим доски'}
-              className={`inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 py-2 rounded-xl border text-xs font-extrabold whitespace-nowrap transition ${
+              className={`inline-flex items-center justify-center gap-1 h-8 sm:h-9 px-2 sm:px-3 rounded-xl border text-xs font-extrabold whitespace-nowrap shrink-0 transition ${
                 boardMode
                   ? 'bg-slate-900 text-white border-slate-900'
                   : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
@@ -803,11 +803,26 @@ export default function CourseWorkspace({
             </button>
 
             {isTeacher && !boardMode && (
-              <div className="relative" ref={teacherMenuRef}>
+              <button
+                type="button"
+                onClick={() => {
+                  playSound('click');
+                  setToolkitOpen(true);
+                }}
+                title="Инструменты ведения урока: таймер, колесо фортуны, умные группы"
+                className="hidden lg:inline-flex items-center gap-1 h-9 px-3 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-extrabold whitespace-nowrap shrink-0 transition"
+              >
+                <span>🧰</span>
+                <span>Урок</span>
+              </button>
+            )}
+
+            {isTeacher && !boardMode && (
+              <div className="relative shrink-0" ref={teacherMenuRef}>
                 <button
                   type="button"
                   onClick={() => setTeacherMenuOpen((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-extrabold transition ${
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 h-8 sm:h-9 px-2 sm:px-3 rounded-xl border text-xs font-extrabold whitespace-nowrap shrink-0 transition ${
                     teacherMode || teacherMenuOpen
                       ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs'
                       : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-200'
@@ -838,6 +853,19 @@ export default function CourseWorkspace({
                       <span className="text-[10px] opacity-80">
                         {teacherMode ? 'ВКЛ' : 'ВЫКЛ'}
                       </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSound('click');
+                        setToolkitOpen(true);
+                        setTeacherMenuOpen(false);
+                      }}
+                      className="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-amber-50 text-xs font-bold text-slate-800"
+                    >
+                      <span>🧰</span>
+                      <span>Инструменты урока</span>
                     </button>
 
                     {activeTopic && (
@@ -1271,7 +1299,7 @@ export default function CourseWorkspace({
                           ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-xs'
                           : tab.star
                             ? 'bg-amber-50/70 border border-amber-200 text-amber-950 hover:border-amber-300'
-                            : 'text-slate-600 hover:bg-slate-100'
+                            : 'text-slate-700 hover:bg-slate-100'
                       }`}
                     >
                       <span className="text-base leading-none shrink-0">
@@ -1285,7 +1313,7 @@ export default function CourseWorkspace({
                         {showStarSubs && tab.sub && (
                           <div
                             className={`text-[10px] font-semibold truncate hidden sm:block mt-0.5 ${
-                              active ? 'text-white/80' : 'opacity-70'
+                              active ? 'text-white/85' : 'text-slate-500'
                             }`}
                           >
                             {tab.sub}

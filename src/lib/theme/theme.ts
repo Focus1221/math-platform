@@ -19,7 +19,9 @@ export interface ThemeOption {
   id: AppTheme;
   icon: string;
   label: string;
+  labelKk: string;
   desc: string;
+  descKk: string;
   previewBg: string;
   previewCard: string;
   previewAccent: string;
@@ -31,7 +33,9 @@ export const THEME_OPTIONS: ThemeOption[] = [
     id: 'ocean',
     icon: '🌊',
     label: 'Океанское стекло',
+    labelKk: 'Мұхит әйнегі',
     desc: 'Бирюзовый градиент и матовое стекло',
+    descKk: 'Көгілдір градиент және күңгірт әйнек',
     previewBg: 'linear-gradient(135deg, #7DD3FC, #99F6E4, #C4B5FD)',
     previewCard: 'rgba(255,255,255,0.82)',
     previewAccent: '#0284C7',
@@ -40,7 +44,9 @@ export const THEME_OPTIONS: ThemeOption[] = [
     id: 'chalk',
     icon: '🟢',
     label: 'Школьная доска',
+    labelKk: 'Мектеп тақтасы',
     desc: 'Зелёная доска с меловыми формулами',
+    descKk: 'Бор формулалары бар жасыл тақта',
     previewBg: 'radial-gradient(circle at 30% 30%, #194D3E, #0B211B)',
     previewCard: '#14382D',
     previewAccent: '#FACC15',
@@ -50,7 +56,9 @@ export const THEME_OPTIONS: ThemeOption[] = [
     id: 'sunset',
     icon: '🌅',
     label: 'Тёплый закат',
+    labelKk: 'Жылы күн батуы',
     desc: 'Абрикос, солнце и терракота',
+    descKk: 'Өрік, күн және терракота реңктері',
     previewBg: 'linear-gradient(135deg, #FDBA74, #FDA4AF)',
     previewCard: '#FFFBF5',
     previewAccent: '#EA580C',
@@ -59,7 +67,9 @@ export const THEME_OPTIONS: ThemeOption[] = [
     id: 'comic',
     icon: '⚡',
     label: 'Комикс-зин',
+    labelKk: 'Комикс-зин',
     desc: 'Жёлтый поп-арт, контуры и Unbounded',
+    descKk: 'Сары поп-арт, айқын жиектер мен стиль',
     previewBg: '#FDE047',
     previewCard: '#FFFFFF',
     previewAccent: '#2563EB',
@@ -68,7 +78,9 @@ export const THEME_OPTIONS: ThemeOption[] = [
     id: 'cosmos',
     icon: '🌌',
     label: 'Кибер-космос',
+    labelKk: 'Кибер-ғарыш',
     desc: 'Звёзды, неон и тёмное стекло',
+    descKk: 'Жұлдыздар, неон және қараңғы әйнек',
     previewBg: 'linear-gradient(135deg, #090D24, #311056, #0C3650)',
     previewCard: 'rgba(15,23,42,0.85)',
     previewAccent: '#6366F1',

@@ -9,6 +9,8 @@ import {
   getDailyChallenge,
   verifyDailyChallengeAnswer,
 } from '@/lib/gamification/dailyChallenge';
+import { useLocale } from '@/lib/i18n/locale';
+import { UI_DICT } from '@/lib/i18n/dictionaries';
 import type { BadgeDef } from '@/lib/gamification';
 
 interface Props {
@@ -60,6 +62,8 @@ export default function DailyChallengeCard({
   isLoggedIn,
   onReward,
 }: Props) {
+  const locale = useLocale();
+  const dict = UI_DICT[locale];
   const challenge = useMemo(() => getDailyChallenge(todayIso), [todayIso]);
   const savedSolvedDate = useSyncExternalStore(
     subscribeDaily,
@@ -87,7 +91,7 @@ export default function DailyChallengeCard({
       const localOk = verifyDailyChallengeAnswer(todayIso, clean);
       if (!localOk) {
         playSound('error');
-        setWrongMsg('Пока неточно — попробуй ещё раз или открой подсказку 💡');
+        setWrongMsg(dict.dailyWrongMsg);
         setSubmitting(false);
         return;
       }
@@ -113,9 +117,15 @@ export default function DailyChallengeCard({
             const xp = Number(data.awardedXp || 0);
             const badges = Array.isArray(data.newBadges) ? data.newBadges : [];
             if (xp > 0) {
-              setXpNote(`+${xp} XP начислено!`);
+              setXpNote(
+                locale === 'kk' ? `+${xp} XP қосылды!` : `+${xp} XP начислено!`
+              );
             } else if (data.alreadyClaimed) {
-              setXpNote('Награда за сегодня уже получена');
+              setXpNote(
+                locale === 'kk'
+                  ? 'Бүгінгі марапат алынды'
+                  : 'Награда за сегодня уже получена'
+              );
             }
             onReward?.(xp, badges);
             playSound('celebrate');
@@ -131,8 +141,12 @@ export default function DailyChallengeCard({
       setCelebrateKey((k) => k + 1);
       setXpNote(
         isLoggedIn
-          ? 'Решено! XP синхронизируется при сети'
-          : 'Верно! Войди в аккаунт, чтобы получать +30 XP'
+          ? locale === 'kk'
+            ? 'Шешілді! XP желі қосылғанда сақталады'
+            : 'Решено! XP синхронизируется при сети'
+          : locale === 'kk'
+            ? 'Дұрыс! +30 XP алу үшін аккаунтқа кір'
+            : 'Верно! Войди в аккаунт, чтобы получать +30 XP'
       );
       playSound('celebrate');
     } catch {
@@ -171,7 +185,7 @@ export default function DailyChallengeCard({
               : 'bg-amber-100 text-amber-900 border border-amber-200'
           }`}
         >
-          {alreadySolved ? '✓ Решено сегодня' : `+${challenge.rewardXp} XP`}
+          {alreadySolved ? dict.dailySolved : `+${challenge.rewardXp} XP`}
         </span>
       </div>
 
@@ -213,7 +227,10 @@ export default function DailyChallengeCard({
                   setAnswer(e.target.value);
                   if (wrongMsg) setWrongMsg('');
                 }}
-                placeholder={challenge.task.placeholder || 'Введи ответ...'}
+                placeholder={
+                  challenge.task.placeholder ||
+                  (locale === 'kk' ? 'Жауапты енгіз...' : 'Введи ответ...')
+                }
                 className="flex-1 px-4 py-2.5 rounded-2xl bg-white border-2 border-violet-200 focus:border-violet-500 focus:outline-none text-sm font-bold text-slate-900"
               />
               <button
@@ -221,7 +238,7 @@ export default function DailyChallengeCard({
                 disabled={submitting || !answer.trim()}
                 className="btn-tactile px-5 py-2.5 rounded-2xl bg-violet-600 hover:bg-violet-700 border-violet-800 text-white text-xs sm:text-sm font-extrabold disabled:opacity-50 shrink-0"
               >
-                {submitting ? 'Проверяем...' : 'Проверить →'}
+                {submitting ? dict.dailyChecking : dict.dailyCheck}
               </button>
             </form>
           )}
@@ -241,16 +258,16 @@ export default function DailyChallengeCard({
               }}
               className="text-xs font-bold text-violet-700 hover:underline"
             >
-              {showHint ? 'Скрыть подсказку' : '💡 Нужна подсказка?'}
+              {showHint ? dict.dailyHideHint : dict.dailyNeedHint}
             </button>
             <span className="text-[11px] font-semibold text-slate-400">
-              Обновляется каждый день в 00:00 (Алматы)
+              {dict.dailyUpdatesAt}
             </span>
           </div>
 
           {showHint && (
             <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-950">
-              <MathMarkdown content={`**Подсказка:** ${challenge.task.hint}`} />
+              <MathMarkdown content={`**${dict.dailyHintPrefix}** ${challenge.task.hint}`} />
             </div>
           )}
         </div>
@@ -258,7 +275,8 @@ export default function DailyChallengeCard({
         <div className="space-y-2">
           <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs sm:text-sm font-extrabold text-emerald-900">
-              🎉 Отлично! Ответ: <span className="font-black">{challenge.task.answer}</span>
+              {dict.dailyGreatAnswer}{' '}
+              <span className="font-black">{challenge.task.answer}</span>
               {xpNote ? ` · ${xpNote}` : ''}
             </div>
             <button
@@ -266,7 +284,7 @@ export default function DailyChallengeCard({
               onClick={() => setShowSteps((v) => !v)}
               className="text-xs font-extrabold text-emerald-700 hover:underline"
             >
-              {showSteps ? 'Скрыть разбор' : 'Показать разбор'}
+              {showSteps ? dict.dailyHideSteps : dict.dailyShowSteps}
             </button>
           </div>
 

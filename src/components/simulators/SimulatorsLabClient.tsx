@@ -158,7 +158,7 @@ export default function SimulatorsLabClient({
         )}
 
         {/* Выбор симулятора */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
           {SIM_LIST.map((s) => {
             const active = activeSim === s.id;
             const isMistakes = s.id === 'mistakes';
@@ -173,7 +173,7 @@ export default function SimulatorsLabClient({
                 className={`relative text-left p-2.5 sm:p-3.5 rounded-2xl border-2 transition flex items-start gap-2 sm:gap-2.5 ${
                   active
                     ? isMistakes
-                      ? 'bg-amber-500 text-white border-amber-600 shadow-sm'
+                      ? 'bg-amber-600 text-white border-amber-700 shadow-sm'
                       : 'bg-indigo-600 text-white border-indigo-700 shadow-sm'
                     : isMistakes && mistakes.length > 0
                       ? 'bg-amber-50 text-amber-950 border-amber-300 hover:border-amber-400'
@@ -182,12 +182,12 @@ export default function SimulatorsLabClient({
               >
                 <span className="text-lg sm:text-xl leading-none mt-0.5 shrink-0">{s.icon}</span>
                 <div className="min-w-0">
-                  <div className="text-xs font-extrabold leading-tight sm:truncate">
+                  <div className="text-xs font-extrabold leading-tight">
                     {s.name}
                   </div>
                   <div
-                    className={`text-[10px] mt-0.5 leading-snug sm:truncate ${
-                      active ? 'text-white/85' : 'text-slate-400'
+                    className={`text-[10px] mt-0.5 leading-snug ${
+                      active ? 'text-white/90' : 'text-slate-500'
                     }`}
                   >
                     {s.sub}

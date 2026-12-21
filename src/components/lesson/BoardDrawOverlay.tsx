@@ -1946,7 +1946,7 @@ export default function BoardDrawOverlay({
                 setOpenPopover('none');
               }}
               title={viewMode === 'full' ? 'Открыть рядом с уроком (Сплит)' : 'Развернуть на весь экран'}
-              className="mb-btn h-8 px-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
+              className="mb-btn h-8 px-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
             >
               {viewMode === 'full' ? (
                 <IconSplit className="w-4 h-4 shrink-0" />

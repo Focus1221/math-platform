@@ -106,6 +106,15 @@ export default function ClassroomToolkitModal({
     };
   }, []);
 
+  useEffect(() => {
+    if (!open) return;
+    function handleEsc(e: KeyboardEvent) {
+      if (e.key === 'Escape') onClose();
+    }
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [open, onClose]);
+
   // Загружаем учеников выбранного класса при открытии вкладок wheel/groups
   useEffect(() => {
     if (!open || !classroomId) return;

@@ -312,7 +312,7 @@ export default function TheoryTab({
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition ${
                   !activeShowSlides
                     ? 'bg-indigo-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-700 hover:text-slate-900'
                 }`}
               >
                 ✨ Живой разбор
@@ -327,7 +327,7 @@ export default function TheoryTab({
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition ${
                   activeShowSlides
                     ? 'bg-indigo-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-700 hover:text-slate-900'
                 }`}
               >
                 {hasCustomSlides

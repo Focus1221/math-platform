@@ -1201,7 +1201,7 @@ export default function JournalClient({
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200">
-                      <th className="sticky left-0 z-20 bg-slate-50 px-4 py-3 font-extrabold text-slate-800 min-w-[220px] border-r border-slate-200">
+                      <th className="sticky left-0 z-20 bg-slate-50 px-2.5 sm:px-4 py-3 font-extrabold text-slate-800 min-w-[132px] sm:min-w-[220px] max-w-[152px] sm:max-w-none border-r border-slate-200">
                         Ученик
                       </th>
                       <th className="px-3 py-3 font-bold text-slate-600 text-center whitespace-nowrap">
@@ -1283,13 +1283,13 @@ export default function JournalClient({
 
                       return (
                         <tr key={st.id} className="hover:bg-indigo-50/30 transition">
-                          <td className="sticky left-0 z-10 bg-white px-4 py-2.5 border-r border-slate-200">
+                          <td className="sticky left-0 z-10 bg-white px-2.5 sm:px-4 py-2.5 max-w-[152px] sm:max-w-none border-r border-slate-200">
                             <div className="flex items-center justify-between gap-2">
                               <div className="min-w-0">
                                 <div className="font-bold text-slate-900 truncate">
                                   {st.full_name}
                                 </div>
-                                <div className="text-[10px] text-slate-400">
+                                <div className="text-[10px] text-slate-400 truncate">
                                   {clsName ? `Класс ${clsName}` : ''}
                                 </div>
                               </div>
@@ -1403,7 +1403,7 @@ export default function JournalClient({
                   {heatmapOn && (
                     <tfoot>
                       <tr className="bg-slate-50 border-t-2 border-slate-200">
-                        <td className="sticky left-0 z-10 bg-slate-50 px-4 py-2.5 font-extrabold text-slate-700 border-r border-slate-200">
+                        <td className="sticky left-0 z-10 bg-slate-50 px-2.5 sm:px-4 py-2.5 max-w-[152px] sm:max-w-none font-extrabold text-slate-700 border-r border-slate-200">
                           🔥 Ср. усвоение ДЗ
                         </td>
                         <td
@@ -1477,7 +1477,7 @@ export default function JournalClient({
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200">
-                      <th className="sticky left-0 z-20 bg-slate-50 px-4 py-3 font-extrabold text-slate-800 min-w-[200px] border-r border-slate-200">
+                      <th className="sticky left-0 z-20 bg-slate-50 px-2.5 sm:px-4 py-3 font-extrabold text-slate-800 min-w-[132px] sm:min-w-[200px] max-w-[152px] sm:max-w-none border-r border-slate-200">
                         Ученик
                       </th>
                       <th className="px-3 py-3 font-bold text-teal-800 text-center whitespace-nowrap">
@@ -1511,9 +1511,11 @@ export default function JournalClient({
                         : null;
                       return (
                         <tr key={st.id} className="hover:bg-emerald-50/25 transition">
-                          <td className="sticky left-0 z-10 bg-white px-4 py-3 border-r border-slate-200">
-                            <div className="font-bold text-slate-900">{st.full_name}</div>
-                            <div className="text-[10px] text-slate-400">
+                          <td className="sticky left-0 z-10 bg-white px-2.5 sm:px-4 py-3 max-w-[152px] sm:max-w-none border-r border-slate-200">
+                            <div className="font-bold text-slate-900 truncate" title={st.full_name}>
+                              {st.full_name}
+                            </div>
+                            <div className="text-[10px] text-slate-400 truncate">
                               {clsName ? `Класс ${clsName}` : ''}
                               {calc.foAbsentCount > 0
                                 ? ` · Пропусков: ${calc.foAbsentCount}`

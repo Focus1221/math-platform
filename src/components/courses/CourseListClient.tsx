@@ -35,6 +35,15 @@ interface Props {
   profile: Profile | null;
 }
 
+function pluralizeLessons(n: number): string {
+  const abs = Math.abs(n) % 100;
+  const mod10 = abs % 10;
+  if (abs >= 11 && abs <= 19) return `${n} уроков`;
+  if (mod10 === 1) return `${n} урок`;
+  if (mod10 >= 2 && mod10 <= 4) return `${n} урока`;
+  return `${n} уроков`;
+}
+
 const CHAPTER_THEMES = [
   {
     icon: '🔢',
@@ -346,7 +355,7 @@ export default function CourseListClient({
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur-xs text-xs font-extrabold">
                   <span>🗺️ Карта знаний</span>
                   <span>·</span>
-                  <span>{courseStats.totalTopics} уроков</span>
+                  <span>{pluralizeLessons(courseStats.totalTopics)}</span>
                 </div>
                 <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
                   {selectedCourse.title}
@@ -515,7 +524,7 @@ export default function CourseListClient({
                     </div>
                     <div className="min-w-0">
                       <div className="text-[11px] font-bold uppercase tracking-wider text-white/80">
-                        Глава {chapterIdx + 1} · {chapter.items.length} уроков
+                        Глава {chapterIdx + 1} · {pluralizeLessons(chapter.items.length)}
                       </div>
                       <h2 className="text-base sm:text-lg font-extrabold leading-tight truncate">
                         {chapter.name}

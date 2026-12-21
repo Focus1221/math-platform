@@ -18,6 +18,8 @@ import {
   useShopState,
 } from '@/lib/gamification/shop';
 import { playSound } from '@/lib/audio/sound';
+import { useLocale } from '@/lib/i18n/locale';
+import { UI_DICT } from '@/lib/i18n/dictionaries';
 
 interface Props {
   stats: StudentGamificationStats | null;
@@ -25,12 +27,23 @@ interface Props {
 }
 
 export default function GamificationHeader({ stats, rewardBanner }: Props) {
+  const locale = useLocale();
+  const dict = UI_DICT[locale];
   const [openModal, setOpenModal] = useState(false);
   const [modalTab, setModalTab] = useState<'badges' | 'shop'>('badges');
   const [shopNotice, setShopNotice] = useState('');
   const [freezing, setFreezing] = useState(false);
 
   const shop = useShopState();
+
+  useEffect(() => {
+    if (!openModal) return;
+    function handleEsc(e: KeyboardEvent) {
+      if (e.key === 'Escape') setOpenModal(false);
+    }
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [openModal]);
 
   useEffect(() => {
     if (!stats) return;
@@ -55,6 +68,8 @@ export default function GamificationHeader({ stats, rewardBanner }: Props) {
   const availableCoins = getAvailableCoins(stats.xp, shop.spentCoins);
   const todayIso = getAlmatyDateStr();
   const frozenToday = shop.lastFreezeDate === todayIso;
+  const formatStreakDays = (days: number) =>
+    locale === 'kk' ? `${days} күн` : pluralizeDays(days);
 
   async function handleBuy(itemId: string) {
     if (!stats) return;
@@ -62,11 +77,15 @@ export default function GamificationHeader({ stats, rewardBanner }: Props) {
     const res = await buyShopItem(itemId, stats.xp);
     if (!res.ok) {
       playSound('error');
-      setShopNotice(res.error || 'Не удалось купить');
+      setShopNotice(res.error || (locale === 'kk' ? 'Сатып алу мүмкін болмады' : 'Не удалось купить'));
       return;
     }
     playSound('celebrate');
-    setShopNotice('🎉 Награда открыта и добавлена в твой профиль!');
+    setShopNotice(
+      locale === 'kk'
+        ? '🎉 Марапат ашылып, профиліңе қосылды!'
+        : '🎉 Награда открыта и добавлена в твой профиль!'
+    );
   }
 
   async function handleFreeze() {
@@ -134,18 +153,24 @@ export default function GamificationHeader({ stats, rewardBanner }: Props) {
                   ? 'bg-amber-50 border-amber-200 text-amber-800'
                   : 'bg-slate-50 border-slate-200 text-slate-500'
             }`}
-            title={`Рекорд серии: ${pluralizeDays(stats.best_streak)}${
-              shop.freezeCharges > 0 ? ` · Заморозок: ${shop.freezeCharges}` : ''
-            }`}
+            title={
+              locale === 'kk'
+                ? `Серия рекорды: ${formatStreakDays(stats.best_streak)}${
+                    shop.freezeCharges > 0 ? ` · Қорғаныс: ${shop.freezeCharges}` : ''
+                  }`
+                : `Рекорд серии: ${pluralizeDays(stats.best_streak)}${
+                    shop.freezeCharges > 0 ? ` · Заморозок: ${shop.freezeCharges}` : ''
+                  }`
+            }
           >
             <span>{frozenToday ? '❄️' : '🔥'}</span>
             <span>
               {stats.streak_days > 0
-                ? pluralizeDays(stats.streak_days)
-                : 'Старт серии'}
+                ? formatStreakDays(stats.streak_days)
+                : dict.gamStartStreak}
             </span>
             {shop.freezeCharges > 0 && (
-              <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-sky-100 text-sky-800">
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-sky-100 text-sky-800">
                 ❄️×{shop.freezeCharges}
               </span>
             )}
@@ -160,11 +185,15 @@ export default function GamificationHeader({ stats, rewardBanner }: Props) {
               setOpenModal(true);
             }}
             className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-extrabold transition flex items-center gap-1.5"
-            title="10 XP = 1 монета. Покупки не уменьшают твой XP и уровень!"
+            title={
+              locale === 'kk'
+                ? '10 XP = 1 монета. Сатып алу XP пен деңгейді азайтпайды!'
+                : '10 XP = 1 монета. Покупки не уменьшают твой XP и уровень!'
+            }
           >
             <span>🪙</span>
             <span className="tabular-nums">{availableCoins}</span>
-            <span className="hidden sm:inline">Магазин</span>
+            <span className="hidden sm:inline">{dict.gamShop}</span>
           </button>
 
           <button
@@ -187,7 +216,7 @@ export default function GamificationHeader({ stats, rewardBanner }: Props) {
 
       {/* Всплывающий баннер при получении +XP или нового бейджа */}
       {rewardBanner && (
-        <div className="rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 text-white px-4 py-2.5 text-xs sm:text-sm font-extrabold text-center shadow-sm animate-pop">
+        <div className="rounded-2xl bg-gradient-to-r from-amber-600 via-orange-600 to-rose-600 text-white px-4 py-2.5 text-xs sm:text-sm font-extrabold text-center shadow-sm animate-pop">
           {rewardBanner}
         </div>
       )}
@@ -199,26 +228,31 @@ export default function GamificationHeader({ stats, rewardBanner }: Props) {
           className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-3"
         >
           <div
+            role="dialog"
+            aria-modal="true"
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-2xl max-h-[88vh] bg-white rounded-3xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden animate-pop"
           >
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
               <div>
                 <h3 className="text-base font-extrabold text-slate-900">
-                  {modalTab === 'badges'
-                    ? '🏅 Мои достижения'
-                    : '🛍️ Магазин наград XP'}
+                  {modalTab === 'badges' ? dict.gamBadgesTitle : dict.gamShopTitle}
                 </h3>
                 <p className="text-xs text-slate-500">
                   {modalTab === 'badges'
-                    ? `Открыто ${unlockedSet.size} из ${BADGES.length} · Рекорд серии: ${pluralizeDays(stats.best_streak)}`
-                    : `Доступно ${availableCoins} 🪙 (10 XP = 1 монета · уровень и XP не тратятся)`}
+                    ? locale === 'kk'
+                      ? `Ашылғаны: ${unlockedSet.size} / ${BADGES.length} · Серия рекорды: ${formatStreakDays(stats.best_streak)}`
+                      : `Открыто ${unlockedSet.size} из ${BADGES.length} · Рекорд серии: ${pluralizeDays(stats.best_streak)}`
+                    : locale === 'kk'
+                      ? `Қолжетімді: ${availableCoins} 🪙 (10 XP = 1 монета · деңгей мен XP сақталады)`
+                      : `Доступно ${availableCoins} 🪙 (10 XP = 1 монета · уровень и XP не тратятся)`}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setOpenModal(false)}
-                className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-slate-600 font-extrabold"
+                aria-label={locale === 'kk' ? 'Жабу' : 'Закрыть'}
+                className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-slate-600 font-extrabold shrink-0"
               >
                 ✕
               </button>
@@ -235,10 +269,10 @@ export default function GamificationHeader({ stats, rewardBanner }: Props) {
                 className={`px-4 py-2 rounded-xl text-xs font-extrabold transition ${
                   modalTab === 'badges'
                     ? 'bg-indigo-600 text-white shadow-2xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                 }`}
               >
-                🏅 Достижения ({unlockedSet.size}/{BADGES.length})
+                {dict.gamBadgesTab} ({unlockedSet.size}/{BADGES.length})
               </button>
               <button
                 type="button"
@@ -248,11 +282,11 @@ export default function GamificationHeader({ stats, rewardBanner }: Props) {
                 }}
                 className={`px-4 py-2 rounded-xl text-xs font-extrabold transition ${
                   modalTab === 'shop'
-                    ? 'bg-amber-500 text-white shadow-2xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    ? 'bg-amber-700 text-white shadow-2xs'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                 }`}
               >
-                🛍️ Магазин ({availableCoins} 🪙)
+                {dict.gamShopTab} ({availableCoins} 🪙)
               </button>
             </div>
 
@@ -296,10 +330,10 @@ export default function GamificationHeader({ stats, rewardBanner }: Props) {
                     <div className="flex items-start gap-3">
                       <span className="text-3xl leading-none">{freezeItem.icon}</span>
                       <div>
-                        <div className="text-sm font-extrabold text-sky-950 flex items-center gap-2">
+                        <div className="text-sm font-extrabold text-sky-950 flex flex-wrap items-center gap-2">
                           <span>{freezeItem.name}</span>
                           <span className="px-2 py-0.5 rounded-full bg-white text-sky-800 text-[11px] font-black border border-sky-200">
-                            В запасе: {shop.freezeCharges}/2
+                            {dict.gamFreezeStock} {shop.freezeCharges}/2
                           </span>
                         </div>
                         <p className="text-xs text-sky-900/80 mt-0.5">
@@ -315,12 +349,12 @@ export default function GamificationHeader({ stats, rewardBanner }: Props) {
                           onClick={handleFreeze}
                           className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold transition disabled:opacity-50"
                         >
-                          {freezing ? 'Защищаем...' : '❄️ Защитить сегодня'}
+                          {freezing ? dict.gamFreezingBtn : dict.gamFreezeBtn}
                         </button>
                       )}
                       {frozenToday && (
                         <span className="px-3 py-2 rounded-xl bg-emerald-100 text-emerald-800 text-xs font-extrabold">
-                          ✓ Защита активна
+                          {dict.gamFreezeActive}
                         </span>
                       )}
                       <button
@@ -330,9 +364,9 @@ export default function GamificationHeader({ stats, rewardBanner }: Props) {
                           availableCoins < freezeItem.priceCoins
                         }
                         onClick={() => handleBuy(freezeItem.id)}
-                        className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold transition disabled:opacity-45"
+                        className="px-3.5 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-extrabold transition disabled:opacity-45"
                       >
-                        Купить за {freezeItem.priceCoins} 🪙
+                        {dict.gamBuyFor} {freezeItem.priceCoins} 🪙
                       </button>
                     </div>
                   </div>
@@ -341,7 +375,7 @@ export default function GamificationHeader({ stats, rewardBanner }: Props) {
                 {/* Эксклюзивные аватары */}
                 <div className="space-y-2">
                   <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                    🎭 Эксклюзивные аватары (профиль + Арена)
+                    {dict.gamAvatarsHeading}
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {avatarItems.map((item) => {
@@ -384,14 +418,14 @@ export default function GamificationHeader({ stats, rewardBanner }: Props) {
                                   : 'bg-slate-100 hover:bg-indigo-100 text-slate-800'
                               }`}
                             >
-                              {equipped ? '✓ Надет' : 'Надеть'}
+                              {equipped ? dict.gamEquipped : dict.gamEquip}
                             </button>
                           ) : (
                             <button
                               type="button"
                               disabled={availableCoins < item.priceCoins}
                               onClick={() => handleBuy(item.id)}
-                              className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-extrabold shrink-0 disabled:opacity-45"
+                              className="px-3 py-1.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-[11px] font-extrabold shrink-0 disabled:opacity-45"
                             >
                               {item.priceCoins} 🪙
                             </button>
@@ -405,7 +439,7 @@ export default function GamificationHeader({ stats, rewardBanner }: Props) {
                 {/* Титулы профиля */}
                 <div className="space-y-2">
                   <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                    🏷️ Почётные титулы
+                    {dict.gamTitlesHeading}
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {titleItems.map((item) => {
@@ -443,14 +477,14 @@ export default function GamificationHeader({ stats, rewardBanner }: Props) {
                                   : 'bg-slate-100 hover:bg-violet-100 text-slate-800'
                               }`}
                             >
-                              {equipped ? '✓ Активен' : 'Выбрать'}
+                              {equipped ? dict.gamActive : dict.gamSelect}
                             </button>
                           ) : (
                             <button
                               type="button"
                               disabled={availableCoins < item.priceCoins}
                               onClick={() => handleBuy(item.id)}
-                              className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-extrabold shrink-0 disabled:opacity-45"
+                              className="px-3 py-1.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-[11px] font-extrabold shrink-0 disabled:opacity-45"
                             >
                               {item.priceCoins} 🪙
                             </button>

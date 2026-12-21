@@ -862,7 +862,7 @@ useEffect(() => {
                         <tr className="border-b border-slate-200">
                           <th
                             rowSpan={2}
-                            className="sticky left-0 z-20 bg-slate-50 px-4 py-3 font-extrabold text-slate-800 min-w-[200px] border-r border-slate-200"
+                            className="sticky left-0 z-20 bg-slate-50 px-2.5 sm:px-4 py-3 font-extrabold text-slate-800 min-w-[132px] sm:min-w-[200px] max-w-[152px] sm:max-w-none border-r border-slate-200"
                           >
                             Ученик ({students.length})
                           </th>
@@ -940,11 +940,13 @@ useEffect(() => {
                                 d.isAbsent ? 'bg-slate-50/70 opacity-60' : 'hover:bg-indigo-50/25'
                               }`}
                             >
-                              <td className="sticky left-0 z-10 bg-white px-4 py-2.5 border-r border-slate-200 font-bold text-slate-900">
-                                <span className="text-slate-400 mr-1.5 tabular-nums">
-                                  {idx + 1}.
-                                </span>
-                                {st.full_name}
+                              <td className="sticky left-0 z-10 bg-white px-2.5 sm:px-4 py-2.5 max-w-[152px] sm:max-w-none border-r border-slate-200 font-bold text-slate-900">
+                                <div className="truncate" title={st.full_name}>
+                                  <span className="text-slate-400 mr-1 tabular-nums">
+                                    {idx + 1}.
+                                  </span>
+                                  {st.full_name}
+                                </div>
                               </td>
 
                               <td className="px-1.5 py-2 text-center border-r border-slate-200">

@@ -45,7 +45,7 @@ export function SceneFractionBar() {
               className={`h-14 rounded-xl border-2 font-mono text-xs font-extrabold transition ${
                 filled
                   ? 'bg-indigo-600 border-indigo-700 text-white scale-[1.02]'
-                  : 'bg-white border-slate-300 text-slate-400 hover:border-indigo-400'
+                  : 'bg-white border-slate-300 text-slate-600 hover:border-indigo-400'
               }`}
             >
               1/{den}

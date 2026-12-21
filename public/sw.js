@@ -1,19 +1,22 @@
-const STATIC_CACHE = 'mathhub-static-v2';
-const PAGE_CACHE = 'mathhub-pages-v2';
+const STATIC_CACHE = 'mathhub-static-v3';
+const PAGE_CACHE = 'mathhub-pages-v3';
 const PRECACHE_URLS = ['/simulators', '/today'];
+const IS_LOCAL_DEV =
+  self.location.hostname === 'localhost' ||
+  self.location.hostname === '127.0.0.1';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(PAGE_CACHE)
-      .then((cache) =>
-        Promise.allSettled(
-          PRECACHE_URLS.map((url) =>
-            cache.add(new Request(url, { cache: 'reload' }))
+    (IS_LOCAL_DEV
+      ? Promise.resolve()
+      : caches.open(PAGE_CACHE).then((cache) =>
+          Promise.allSettled(
+            PRECACHE_URLS.map((url) =>
+              cache.add(new Request(url, { cache: 'reload' }))
+            )
           )
         )
-      )
-      .finally(() => self.skipWaiting())
+    ).finally(() => self.skipWaiting())
   );
 });
 
@@ -24,7 +27,7 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((k) => k !== STATIC_CACHE && k !== PAGE_CACHE)
+            .filter((k) => IS_LOCAL_DEV || (k !== STATIC_CACHE && k !== PAGE_CACHE))
             .map((k) => caches.delete(k))
         )
       )
@@ -33,6 +36,7 @@ self.addEventListener('activate', (event) => {
 });
 
 function isStaticAsset(pathname) {
+  if (IS_LOCAL_DEV) return false;
   return (
     pathname.startsWith('/_next/static/') ||
     pathname.startsWith('/icons/') ||

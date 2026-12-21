@@ -880,7 +880,7 @@ export default function ArenaHostView({ onExit }: Props) {
           <button
             type="button"
             onClick={onExit}
-            className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
+            className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 whitespace-nowrap shrink-0"
           >
             ← Назад
           </button>

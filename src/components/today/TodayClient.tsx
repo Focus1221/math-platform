@@ -109,17 +109,45 @@ interface Props {
   tomorrowIso: string;
 }
 
-const TAB_LABELS: Record<LastLessonSnapshot['tab'], string> = {
-  theory: '📘 Слайды и конспект',
-  interactive: '🎮 Тренажёр',
-  homework: '📝 Домашнее задание',
+const TAB_LABELS: Record<LastLessonSnapshot['tab'], { ru: string; kk: string }> = {
+  theory: { ru: '📘 Слайды и конспект', kk: '📘 Слайдтар мен конспект' },
+  interactive: { ru: '🎮 Тренажёр', kk: '🎮 Тренажер' },
+  homework: { ru: '📝 Домашнее задание', kk: '📝 Үй тапсырмасы' },
 };
 
 const QUICK_SIMS = [
-  { id: 'fractions_visual', icon: '🍕', name: 'Пицца дробей', desc: 'Доли и сравнение' },
-  { id: 'divisibility', icon: '⚡', name: 'Блиц: Делимость', desc: 'На 2, 3, 5, 9, 10' },
-  { id: 'percent_grid', icon: '💯', name: 'Проценты 10×10', desc: 'Сетка и дроби' },
-  { id: 'diagrams', icon: '📊', name: 'Диаграммы', desc: 'Круги и столбцы' },
+  {
+    id: 'fractions_visual',
+    icon: '🍕',
+    name: 'Пицца дробей',
+    nameKk: 'Бөлшектер пиццасы',
+    desc: 'Доли и сравнение',
+    descKk: 'Үлестер және салыстыру',
+  },
+  {
+    id: 'divisibility',
+    icon: '⚡',
+    name: 'Блиц: Делимость',
+    nameKk: 'Блиц: Бөлінгіштік',
+    desc: 'На 2, 3, 5, 9, 10',
+    descKk: '2, 3, 5, 9, 10 сандарына',
+  },
+  {
+    id: 'percent_grid',
+    icon: '💯',
+    name: 'Проценты 10×10',
+    nameKk: 'Пайыздар 10×10',
+    desc: 'Сетка и дроби',
+    descKk: 'Тор және бөлшектер',
+  },
+  {
+    id: 'diagrams',
+    icon: '📊',
+    name: 'Диаграммы',
+    nameKk: 'Диаграммалар',
+    desc: 'Круги и столбцы',
+    descKk: 'Дөңгелек және бағандар',
+  },
 ];
 
 function shiftIsoDays(iso: string, deltaDays: number): string {
@@ -350,16 +378,16 @@ export default function TodayClient({
               )}
             </div>
             <p className="text-sm text-slate-500">
-              {isTeacher
-                ? 'Проверяй, что сегодня видят твои классы, или открой любой урок для назначения.'
-                : 'Здесь собрано всё главное на сегодня, домашка и твои тренажёры.'}
+              {isTeacher ? dict.todaySubTeacher : dict.todaySubStudent}
             </p>
           </div>
 
           {isTeacher ? (
             teacherClassrooms.length > 0 && (
               <div className="flex items-center gap-2 bg-white px-3.5 py-2 rounded-2xl border border-slate-200 shadow-xs shrink-0">
-                <span className="text-xs font-bold text-slate-500">Класс:</span>
+                <span className="text-xs font-bold text-slate-500">
+                  {dict.todayClassLabel}
+                </span>
                 <select
                   value={selectedClassId}
                   onChange={(e) => setSelectedClassId(e.target.value)}
@@ -380,16 +408,16 @@ export default function TodayClient({
                   <div className="text-lg font-extrabold text-emerald-600 tabular-nums leading-none">
                     {stats.completedTopics}
                   </div>
-                  <div className="text-[10px] font-bold text-slate-400 mt-0.5">
-                    тем пройдено
+                  <div className="text-[10px] font-bold text-slate-500 mt-0.5">
+                    {dict.todayStatTopics}
                   </div>
                 </div>
                 <div className="bg-white px-3.5 py-2 rounded-2xl border border-slate-200 shadow-xs text-center">
                   <div className="text-lg font-extrabold text-indigo-600 tabular-nums leading-none">
                     {stats.simSolved}
                   </div>
-                  <div className="text-[10px] font-bold text-slate-400 mt-0.5">
-                    в тренажёрах
+                  <div className="text-[10px] font-bold text-slate-500 mt-0.5">
+                    {dict.todayStatSims}
                   </div>
                 </div>
               </div>
@@ -412,10 +440,10 @@ export default function TodayClient({
                 </div>
                 <div>
                   <h2 className="text-sm sm:text-base font-extrabold text-slate-900">
-                    Присоединись к своему классу по коду
+                    {dict.todayJoinTitle}
                   </h2>
                   <p className="text-xs text-slate-600 mt-0.5">
-                    Введи код класса от учителя, чтобы видеть расписание уроков, ДЗ и оценки ФО.
+                    {dict.todayJoinSub}
                   </p>
                 </div>
               </div>
@@ -431,9 +459,9 @@ export default function TodayClient({
                     setJoinCode(e.target.value.toUpperCase());
                     if (joinError) setJoinError(null);
                   }}
-                  placeholder="Код (напр. 5B-2026)"
+                  placeholder={dict.todayJoinPlaceholder}
                   maxLength={32}
-                  aria-label="Код класса от учителя"
+                  aria-label={dict.todayJoinTitle}
                   className="flex-1 sm:w-44 px-3.5 py-2.5 rounded-2xl border border-indigo-200 bg-white text-sm font-bold uppercase tracking-wider text-slate-900 placeholder:normal-case placeholder:tracking-normal placeholder:font-medium focus:outline-none focus:ring-2 focus:ring-indigo-400"
                 />
                 <button
@@ -441,7 +469,7 @@ export default function TodayClient({
                   disabled={joiningClass || !joinCode.trim()}
                   className="btn-tactile px-4 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 text-white text-xs sm:text-sm font-extrabold disabled:opacity-50 shrink-0"
                 >
-                  {joiningClass ? 'Входим...' : 'Войти в класс'}
+                  {joiningClass ? dict.todayJoiningBtn : dict.todayJoinBtn}
                 </button>
               </form>
             </div>
@@ -460,24 +488,32 @@ export default function TodayClient({
         {!isTeacher && mistakes.length > 0 && (
           <div className="rounded-3xl bg-gradient-to-r from-amber-50 via-orange-50/70 to-rose-50/60 border-2 border-amber-300 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-pop">
             <div className="flex items-start gap-3">
-              <div className="w-11 h-11 rounded-2xl bg-amber-500 text-white flex items-center justify-center text-xl shrink-0 shadow-xs">
+              <div className="w-11 h-11 rounded-2xl bg-amber-600 text-white flex items-center justify-center text-xl shrink-0 shadow-xs">
                 🔧
               </div>
               <div>
                 <div className="text-sm sm:text-base font-extrabold text-amber-950">
-                  Работа над ошибками: {mistakes.length}{' '}
-                  {mistakes.length === 1 ? 'задача' : mistakes.length < 5 ? 'задачи' : 'задач'}
+                  {dict.todayMistakesTitle}: {mistakes.length}{' '}
+                  {locale === 'kk'
+                    ? 'есеп'
+                    : mistakes.length % 10 === 1 && mistakes.length % 100 !== 11
+                      ? 'задача'
+                      : mistakes.length % 10 >= 2 &&
+                          mistakes.length % 10 <= 4 &&
+                          (mistakes.length % 100 < 10 || mistakes.length % 100 >= 20)
+                        ? 'задачи'
+                        : 'задач'}
                 </div>
                 <p className="text-xs text-amber-900/80 mt-0.5">
-                  Закрой сложные примеры из тренажёров и Арены — за каждую исправленную ошибку +10 XP!
+                  {dict.todayMistakesSub}
                 </p>
               </div>
             </div>
             <Link
               href="/simulators?sim=mistakes"
-              className="btn-tactile px-5 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-600 border-amber-700 text-white text-xs sm:text-sm font-extrabold text-center shrink-0"
+              className="btn-tactile px-5 py-2.5 rounded-2xl bg-amber-600 hover:bg-amber-700 border-amber-800 text-white text-xs sm:text-sm font-extrabold text-center shrink-0"
             >
-              🔧 Закрыть пробелы →
+              {dict.todayMistakesBtn}
             </Link>
           </div>
         )}
@@ -488,7 +524,7 @@ export default function TodayClient({
             todayIso={todayIso}
             isLoggedIn={Boolean(profile)}
             onReward={(xp, badges) =>
-              applyExternalReward(xp, badges, '🌅 Задача дня')
+              applyExternalReward(xp, badges, locale === 'kk' ? '🌅 Күн есебі' : '🌅 Задача дня')
             }
           />
         )}
@@ -498,17 +534,17 @@ export default function TodayClient({
           <div className="bg-gradient-to-br from-indigo-600 to-violet-600 rounded-3xl p-6 text-white shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <h2 className="text-lg sm:text-xl font-extrabold">
-                Войди в аккаунт своего класса
+                {dict.todayGuestTitle}
               </h2>
               <p className="text-xs sm:text-sm text-indigo-100">
-                Тогда здесь появятся сегодняшние уроки, твои домашние задания и оценки учителя.
+                {dict.todayGuestSub}
               </p>
             </div>
             <Link
               href="/login"
               className="btn-tactile px-5 py-3 rounded-2xl bg-white text-indigo-700 border-indigo-200 text-sm font-extrabold text-center shrink-0"
             >
-              Войти или зарегистрироваться
+              {dict.todayGuestBtn}
             </Link>
           </div>
         )}
@@ -538,7 +574,7 @@ export default function TodayClient({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <span className="px-2.5 py-1 rounded-full bg-emerald-500 text-white font-extrabold">
-                        ● Урок сегодня
+                        {dict.todayBadgeNow}
                       </span>
                       <span className="font-bold text-emerald-800">
                         {cleanSectionName(lesson.topicSection)}
@@ -551,7 +587,7 @@ export default function TodayClient({
                     </div>
                     {lesson.isCompleted && (
                       <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
-                        ✓ Пройдено
+                        {dict.todayBadgeDone}
                       </span>
                     )}
                   </div>
@@ -562,7 +598,7 @@ export default function TodayClient({
                     </h3>
                     {lesson.note && (
                       <p className="mt-1.5 text-xs sm:text-sm font-semibold text-emerald-900 bg-emerald-100/70 px-3 py-2 rounded-xl">
-                        💬 От учителя: {lesson.note}
+                        💬 {locale === 'kk' ? 'Мұғалімнен:' : 'От учителя:'} {lesson.note}
                       </p>
                     )}
                     {lesson.topicValueExample && !lesson.note && (
@@ -575,14 +611,14 @@ export default function TodayClient({
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                     <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-600">
                       <span className="px-2.5 py-1 rounded-xl bg-white border border-slate-200">
-                        📘 Конспект
+                        {dict.todayBadgeNotes}
                       </span>
                       <span className="px-2.5 py-1 rounded-xl bg-white border border-slate-200">
-                        🎮 Тренажёр
+                        {dict.todayBadgeSim}
                       </span>
                       {lesson.totalTasks > 0 && (
                         <span className="px-2.5 py-1 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 font-bold">
-                          📝 ДЗ: {lesson.doneTasks}/{lesson.totalTasks}
+                          📝 {locale === 'kk' ? 'ҮЖ:' : 'ДЗ:'} {lesson.doneTasks}/{lesson.totalTasks}
                         </span>
                       )}
                     </div>
@@ -592,7 +628,7 @@ export default function TodayClient({
                       prefetch={false}
                       className="btn-tactile px-5 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 border-emerald-800 text-white text-sm font-extrabold shadow-xs"
                     >
-                      Открыть урок →
+                      {dict.todayOpenLesson}
                     </Link>
                   </div>
                 </div>
@@ -603,14 +639,14 @@ export default function TodayClient({
                 <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span className="px-2.5 py-1 rounded-xl bg-indigo-50 text-indigo-700 text-xs font-extrabold shrink-0">
-                      ↩ Продолжить
+                      {dict.todayResume}
                     </span>
                     <div className="min-w-0">
                       <div className="text-xs sm:text-sm font-extrabold text-slate-900 truncate">
                         {lastLesson.orderIndex}. {lastLesson.topicTitle}
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        {lastLesson.courseTitle} · {TAB_LABELS[lastLesson.tab]}
+                        {lastLesson.courseTitle} · {TAB_LABELS[lastLesson.tab][locale]}
                       </div>
                     </div>
                   </div>
@@ -619,7 +655,7 @@ export default function TodayClient({
                     prefetch={false}
                     className="px-3.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-extrabold transition shrink-0"
                   >
-                    Вернуться →
+                    {dict.todayBackToLesson}
                   </Link>
                 </div>
               )}
@@ -632,13 +668,14 @@ export default function TodayClient({
                   <div className="space-y-2 min-w-0">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <span className="px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-extrabold">
-                        ↩ Продолжить урок
+                        {dict.todayResume}
                       </span>
                       <span className="font-bold text-slate-500">
-                        {lastLesson.courseTitle} · {lastLesson.quarter} четверть
+                        {lastLesson.courseTitle} · {lastLesson.quarter}{' '}
+                        {locale === 'kk' ? 'тоқсан' : 'четверть'}
                       </span>
                       <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-bold">
-                        {TAB_LABELS[lastLesson.tab]}
+                        {TAB_LABELS[lastLesson.tab][locale]}
                       </span>
                     </div>
                     <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 leading-snug">
@@ -646,7 +683,7 @@ export default function TodayClient({
                     </h3>
                     {isTeacher && (
                       <p className="text-xs text-slate-500">
-                        На сегодня для этого класса урок ещё не закреплён — можешь назначить эту или любую другую тему через «📅 Назначить классу».
+                        {dict.todayEmptyTeacherSub}
                       </p>
                     )}
                   </div>
@@ -657,13 +694,13 @@ export default function TodayClient({
                       prefetch={false}
                       className="btn-tactile px-5 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 text-white text-xs sm:text-sm font-extrabold text-center"
                     >
-                      Продолжить →
+                      {locale === 'kk' ? 'Жалғастыру →' : 'Продолжить →'}
                     </Link>
                     <Link
                       href="/courses"
                       className="px-4 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-extrabold text-center transition"
                     >
-                      Все темы
+                      {dict.todayAllTopics}
                     </Link>
                   </div>
                 </div>
@@ -672,13 +709,13 @@ export default function TodayClient({
                   <div className="space-y-1">
                     <div className="text-base font-extrabold text-slate-900">
                       {isTeacher
-                        ? 'На сегодня для этого класса урок ещё не закреплён'
-                        : 'На сегодня особых назначений нет'}
+                        ? dict.todayEmptyTeacherTitle
+                        : dict.todayEmptyStudentTitle}
                     </div>
                     <p className="text-xs sm:text-sm text-slate-500">
                       {isTeacher
-                        ? 'Открой любую тему в курсе в режиме «Редактор» и нажми «📅 Назначить классу» — карточка сразу загорится здесь зелёным.'
-                        : 'Ты можешь открыть любую тему программы или потренироваться в симуляторах.'}
+                        ? dict.todayEmptyTeacherSub
+                        : dict.todayEmptyStudentSub}
                     </p>
                   </div>
                   {defaultCourse && (
@@ -687,7 +724,9 @@ export default function TodayClient({
                       prefetch={false}
                       className="btn-tactile px-5 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 border-indigo-800 text-white text-xs sm:text-sm font-extrabold text-center shrink-0"
                     >
-                      Открыть {defaultCourse.title}
+                      {locale === 'kk'
+                        ? `Ашу: ${defaultCourse.title}`
+                        : `Открыть ${defaultCourse.title}`}
                     </Link>
                   )}
                 </div>
@@ -723,10 +762,11 @@ export default function TodayClient({
                             allDone ? 'bg-emerald-100 text-emerald-800' : badge.cls
                           }`}
                         >
-                          {allDone ? '✓ Отправлено' : badge.label}
+                          {allDone ? dict.todayHwSent : badge.label}
                         </span>
                         <span className="text-xs font-bold text-slate-500 tabular-nums">
-                          {hw.doneTasks} / {hw.totalTasks} зад.
+                          {hw.doneTasks} / {hw.totalTasks}{' '}
+                          {locale === 'kk' ? 'тапс.' : 'зад.'}
                         </span>
                       </div>
                       <h3 className="text-base font-extrabold text-slate-900 leading-snug">
@@ -739,7 +779,7 @@ export default function TodayClient({
 
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-indigo-700 tabular-nums">
-                        Баллы: {hw.earnedPoints} / {hw.maxPoints}
+                        {dict.todayHwPoints} {hw.earnedPoints} / {hw.maxPoints}
                       </span>
                       <Link
                         href={`/courses/${hw.courseSlug}?topic=${hw.topicId}&tab=homework`}
@@ -747,10 +787,10 @@ export default function TodayClient({
                         className={`btn-tactile px-4 py-2 rounded-xl text-xs font-extrabold ${
                           allDone
                             ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
-                            : 'bg-amber-500 hover:bg-amber-600 border-amber-700 text-white'
+                            : 'bg-amber-600 hover:bg-amber-700 border-amber-800 text-white'
                         }`}
                       >
-                        {allDone ? 'Посмотреть →' : 'Решать ДЗ →'}
+                        {allDone ? dict.todayHwView : dict.todayHwSolve}
                       </Link>
                     </div>
                   </div>
@@ -767,10 +807,10 @@ export default function TodayClient({
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-extrabold">
-                        ✓ Проверено учителем
+                        {dict.todayHwGraded}
                       </span>
                       <span className="text-sm font-extrabold text-emerald-700 tabular-nums">
-                        {g.score} / {g.maxPoints} б.
+                        {g.score} / {g.maxPoints} {locale === 'kk' ? 'ұп.' : 'б.'}
                       </span>
                     </div>
                     <div className="text-sm font-extrabold text-slate-900">
@@ -783,7 +823,7 @@ export default function TodayClient({
                     )}
                   </div>
                   <div className="text-xs font-bold text-emerald-700">
-                    Открыть работу →
+                    {dict.todayHwOpen}
                   </div>
                 </Link>
               ))}
@@ -802,12 +842,12 @@ export default function TodayClient({
               {recentFoScores.map((fo) => {
                 const ratio = fo.maxTotal > 0 ? fo.totalScore / fo.maxTotal : 0;
                 const tier = fo.isAbsent
-                  ? { icon: '—', label: 'Отсутствовал', cls: 'bg-slate-100 text-slate-500 border-slate-200' }
+                  ? { icon: '—', label: dict.todayFoAbsent, cls: 'bg-slate-100 text-slate-500 border-slate-200' }
                   : ratio >= 0.8
-                    ? { icon: '🍃', label: 'Высокий уровень', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' }
+                    ? { icon: '🍃', label: dict.todayFoHigh, cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' }
                     : ratio >= 0.5
-                      ? { icon: '💛', label: 'Хороший темп', cls: 'bg-amber-50 text-amber-800 border-amber-200' }
-                      : { icon: '💧', label: 'Стоит повторить', cls: 'bg-sky-50 text-sky-800 border-sky-200' };
+                      ? { icon: '💛', label: dict.todayFoGood, cls: 'bg-amber-50 text-amber-800 border-amber-200' }
+                      : { icon: '💧', label: dict.todayFoRepeat, cls: 'bg-sky-50 text-sky-800 border-sky-200' };
                 return (
                   <Link
                     key={fo.id}
@@ -837,7 +877,7 @@ export default function TodayClient({
                       )}
                     </div>
                     <div className="text-[11px] font-bold text-teal-700">
-                      Открыть тему →
+                      {dict.todayOpenTopic}
                     </div>
                   </Link>
                 );
@@ -865,7 +905,7 @@ export default function TodayClient({
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="px-2.5 py-0.5 rounded-full bg-sky-600 text-white text-[11px] font-extrabold">
-                        Завтра · {formatShortRuDate(lesson.lessonDate)}
+                        {dict.todayTomorrow} · {formatShortRuDate(lesson.lessonDate)}
                       </span>
                       {lesson.isAssessment && (
                         <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">
@@ -881,7 +921,7 @@ export default function TodayClient({
                     </p>
                   </div>
                   <div className="text-xs font-bold text-sky-700">
-                    Подготовиться заранее →
+                    {dict.todayPrepAhead}
                   </div>
                 </Link>
               ))}
@@ -905,7 +945,7 @@ export default function TodayClient({
                     </p>
                   </div>
                   <div className="text-xs font-bold text-indigo-600">
-                    Открыть тему →
+                    {dict.todayOpenTopic}
                   </div>
                 </Link>
               ))}
@@ -919,14 +959,17 @@ export default function TodayClient({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-extrabold uppercase tracking-wider text-indigo-700 flex items-center gap-1.5">
-                  <span>🤝</span> Команда класса · {classCommunity.classroomName}
+                  <span>🤝</span> {dict.todayCommunityTitle} · {classCommunity.classroomName}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Решаем тренажёры всем классом ({classCommunity.studentCount} уч.) к общей цели!
+                  {locale === 'kk'
+                    ? `Ортақ мақсатқа бүкіл сыныппен (${classCommunity.studentCount} оқушы) тренажер шешеміз!`
+                    : `Решаем тренажёры всем классом (${classCommunity.studentCount} уч.) к общей цели!`}
                 </p>
               </div>
               <span className="px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-black tabular-nums">
-                {classCommunity.totalSolved} / {classCommunity.goalTarget} задач
+                {classCommunity.totalSolved} / {classCommunity.goalTarget}{' '}
+                {locale === 'kk' ? 'есеп' : 'задач'}
               </span>
             </div>
 
@@ -948,7 +991,7 @@ export default function TodayClient({
               </div>
               <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
                 <span>
-                  Выполнено{' '}
+                  {dict.todayCommunityDone}{' '}
                   {Math.min(
                     100,
                     Math.round(
@@ -957,10 +1000,10 @@ export default function TodayClient({
                         100
                     )
                   )}
-                  % командной цели
+                  % {locale === 'kk' ? 'ортақ мақсаттан' : 'командной цели'}
                 </span>
                 <span>
-                  Осталось:{' '}
+                  {dict.todayCommunityLeft}{' '}
                   {Math.max(0, classCommunity.goalTarget - classCommunity.totalSolved)}
                 </span>
               </div>
@@ -968,8 +1011,8 @@ export default function TodayClient({
 
             {classCommunity.top5.length > 0 && (
               <div className="space-y-2 pt-1">
-                <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
-                  ⭐ Лидеры класса по опыту (Топ-5)
+                <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                  {dict.todayCommunityTop}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
                   {classCommunity.top5.map((row, idx) => {
@@ -988,7 +1031,7 @@ export default function TodayClient({
                           <span className="text-base font-black leading-none">{medal}</span>
                           <span className="text-xs font-extrabold text-slate-900 truncate max-w-[120px]">
                             {row.displayName}
-                            {row.isMe ? ' (ты)' : ''}
+                            {row.isMe ? ` ${dict.todayCommunityYou}` : ''}
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5 text-[11px] font-bold text-indigo-700 tabular-nums">
@@ -1014,9 +1057,9 @@ export default function TodayClient({
             </h2>
             <Link
               href="/simulators"
-              className="text-xs font-bold text-indigo-600 hover:underline"
+              className="text-xs font-bold text-indigo-600 hover:underline whitespace-nowrap shrink-0"
             >
-              Все 8 тренажёров →
+              {dict.todayAllSimsLink}
             </Link>
           </div>
 
@@ -1030,9 +1073,11 @@ export default function TodayClient({
                 <span className="text-2xl">{sim.icon}</span>
                 <div>
                   <div className="text-xs sm:text-sm font-extrabold text-slate-900 group-hover:text-indigo-700">
-                    {sim.name}
+                    {locale === 'kk' ? sim.nameKk : sim.name}
                   </div>
-                  <div className="text-[11px] text-slate-500">{sim.desc}</div>
+                  <div className="text-[11px] text-slate-500">
+                    {locale === 'kk' ? sim.descKk : sim.desc}
+                  </div>
                 </div>
               </Link>
             ))}

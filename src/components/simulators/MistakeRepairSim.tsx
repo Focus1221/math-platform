@@ -164,13 +164,17 @@ export default function MistakeRepairSim({ onResult }: Props) {
                 setShowHint(false);
                 setFeedback(null);
               }}
+              title={m.topicTitle}
               className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold transition ${
                 isActive
-                  ? 'bg-amber-500 text-white border-amber-600 shadow-xs'
+                  ? 'bg-amber-600 text-white border-amber-700 shadow-xs'
                   : 'bg-amber-50/70 text-amber-900 border-amber-200 hover:border-amber-400'
               }`}
             >
-              #{idx + 1} · {m.topicTitle.slice(0, 22)}
+              #{idx + 1} ·{' '}
+              {m.topicTitle.length > 22
+                ? `${m.topicTitle.slice(0, 22).trimEnd()}…`
+                : m.topicTitle}
               {m.missCount > 1 ? ` (×${m.missCount})` : ''}
             </button>
           );

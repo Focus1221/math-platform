@@ -1688,7 +1688,7 @@ export default function HomeworkTab({
                     aiCount === cnt ? 'bg-violet-600 text-white' : 'text-slate-600'
                   }`}
                 >
-                  {cnt} задания
+                  {cnt} {cnt === 5 ? 'заданий' : 'задания'}
                 </button>
               ))}
             </div>
